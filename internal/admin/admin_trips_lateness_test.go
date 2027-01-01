@@ -174,7 +174,7 @@ func TestTripsPage_LatenessReadFails(t *testing.T) {
 	running, trail := runningFixtureTrip(t, ix, 3, reportingtest.HMS(11, 12, 30))
 	ended, endedTrail := fixtureTrip(t, ix, 4)
 	mux, store := newLatenessMux(t, ix, []model.TripSummary{running, ended}, map[int64][]model.LocationPoint{running.ID: trail, ended.ID: endedTrail})
-	store.TrailErr = errors.New("connection refused")
+	store.SetTrailErr(errors.New("connection refused"))
 
 	w := requestAdminPage(t, mux, "/admin/trips")
 

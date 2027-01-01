@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
+	"sort"
 	"sync"
 	"time"
 
@@ -36,9 +38,7 @@ type feedState struct {
 	url          string
 	etag         string
 	lastModified string
-	// entities is the vehicles the feed has on each trip: more than one on a
-	// route run by headway, where every vehicle out reports the one trip id.
-	entities    map[TripKey][]TrustedVehicle
+	trustedSnapshot
 	lastSuccess time.Time
 	lastError   string
 }
@@ -61,7 +61,7 @@ func NewTrustedFeed(urls []string, client *http.Client, maxAge time.Duration) *T
 	}
 	f := &TrustedFeed{client: client, maxAge: maxAge}
 	for _, u := range urls {
-		f.feeds = append(f.feeds, &feedState{url: u, entities: map[TripKey][]TrustedVehicle{}})
+		f.feeds = append(f.feeds, &feedState{url: u})
 	}
 	return f
 }
@@ -119,7 +119,8 @@ func (f *TrustedFeed) pollOne(ctx context.Context, feed *feedState) {
 	if got.notModified {
 		return
 	}
-	feed.entities = got.entities
+	got.trustedSnapshot.unassignedAt = got.unassignedTimes
+	feed.trustedSnapshot = got.trustedSnapshot
 	feed.etag = got.etag
 	feed.lastModified = got.lastModified
 }
@@ -127,10 +128,11 @@ func (f *TrustedFeed) pollOne(ctx context.Context, feed *feedState) {
 // fetchResult is one conditional GET's answer: either the feed was unchanged,
 // or these are its vehicles and the validators to send next time.
 type fetchResult struct {
-	entities     map[TripKey][]TrustedVehicle
-	etag         string
-	lastModified string
-	notModified  bool
+	trustedSnapshot
+	etag            string
+	lastModified    string
+	notModified     bool
+	unassignedTimes map[string][]time.Time
 }
 
 // fetch performs one conditional GET and decodes the vehicle positions in it.
@@ -175,16 +177,61 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 	if err := proto.Unmarshal(body, &msg); err != nil {
 		return fetchResult{}, fmt.Errorf("decode GTFS-RT: %w", err)
 	}
+	if mode := msg.GetHeader().GetIncrementality(); mode != gtfsrt.FeedHeader_FULL_DATASET {
+		return fetchResult{}, fmt.Errorf("unsupported GTFS-RT incrementality %s: expected FULL_DATASET", mode)
+	}
 	return fetchResult{
-		entities:     vehiclesByTrip(&msg),
-		etag:         resp.Header.Get("ETag"),
-		lastModified: resp.Header.Get("Last-Modified"),
+		trustedSnapshot: newTrustedSnapshot(vehiclesByTrip(&msg)),
+		etag:            resp.Header.Get("ETag"),
+		lastModified:    resp.Header.Get("Last-Modified"),
+		unassignedTimes: unassignedVehicleTimes(&msg),
 	}, nil
 }
 
+// trustedSnapshot also indexes repeated observations of a named vehicle
+// across trip assignments. Clocks are checked at lookup, so a future fix
+// cannot mask the vehicle's most recent usable assignment.
+type trustedSnapshot struct {
+	// entities groups vehicles by the trip they reported. A headway trip can
+	// have more than one vehicle reporting the same trip ID.
+	entities map[TripKey][]TrustedVehicle
+	repeated map[string][]time.Time
+	vehicles int
+	// unassignedAt records recent positions with a vehicle ID but no trip.
+	unassignedAt map[string][]time.Time
+}
+
+func newTrustedSnapshot(entities map[TripKey][]TrustedVehicle) trustedSnapshot {
+	s := trustedSnapshot{entities: entities, repeated: make(map[string][]time.Time)}
+	first := make(map[string]time.Time)
+	for _, positions := range entities {
+		for _, v := range positions {
+			if v.VehicleID == "" {
+				s.vehicles++
+				continue
+			}
+			at, seen := first[v.VehicleID]
+			if !seen {
+				first[v.VehicleID] = v.Timestamp
+				continue
+			}
+			times := s.repeated[v.VehicleID]
+			if len(times) == 0 {
+				times = append(times, at)
+			}
+			s.repeated[v.VehicleID] = append(times, v.Timestamp)
+		}
+	}
+	s.vehicles += len(first)
+	for _, times := range s.repeated {
+		slices.SortFunc(times, time.Time.Compare)
+	}
+	return s
+}
+
 // vehiclesByTrip indexes the usable vehicle positions in a feed by trip.
-// Entities without a trip id, without a position, or without a timestamp say
-// nothing about where a trip is, so they are dropped. A trip keeps every
+// Entities with no trip ID, position or timestamp, or with implausible
+// coordinates, are dropped. A trip keeps every
 // vehicle the feed has on it, and every entity the feed carries for that
 // vehicle is kept here: duplicates of a vehicle id are resolved at lookup by
 // eligibleVehicles, after the freshness filter. With no id to tell by, each
@@ -200,13 +247,14 @@ func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]TrustedVehicle {
 		if tripID == "" {
 			continue
 		}
+		pos := LatLon{Lat: float64(vp.Position.GetLatitude()), Lon: float64(vp.Position.GetLongitude())}
+		if !plausiblePos(pos) {
+			continue
+		}
 		key := TripKey{TripID: tripID, StartDate: vp.GetTrip().GetStartDate()}
 		v := TrustedVehicle{
 			VehicleID: vp.GetVehicle().GetId(),
-			Pos: LatLon{
-				Lat: float64(vp.GetPosition().GetLatitude()),
-				Lon: float64(vp.GetPosition().GetLongitude()),
-			},
+			Pos:       pos,
 			Timestamp: time.Unix(int64(vp.GetTimestamp()), 0),
 		}
 		out[key] = append(out[key], v)
@@ -244,6 +292,32 @@ func (f *TrustedFeed) resolve(key TripKey, now time.Time) (TrustedVehicle, int) 
 	return v, vehicles
 }
 
+// unassignedVehicleTimes collects newer observations that have no trip
+// assignment, for matching against the last trip's timestamp.
+func unassignedVehicleTimes(msg *gtfsrt.FeedMessage) map[string][]time.Time {
+	var byVehicle map[string][]time.Time
+	for _, entity := range msg.GetEntity() {
+		v := entity.GetVehicle()
+		id := v.GetVehicle().GetId()
+		timestamp := v.GetTimestamp()
+		if id == "" || timestamp == 0 || v.GetPosition() == nil || v.GetTrip().GetTripId() != "" {
+			continue
+		}
+		pos := LatLon{Lat: float64(v.Position.GetLatitude()), Lon: float64(v.Position.GetLongitude())}
+		if !plausiblePos(pos) {
+			continue
+		}
+		if byVehicle == nil {
+			byVehicle = make(map[string][]time.Time)
+		}
+		byVehicle[id] = append(byVehicle[id], time.Unix(int64(timestamp), 0))
+	}
+	for _, times := range byVehicle {
+		slices.SortFunc(times, time.Time.Compare)
+	}
+	return byVehicle
+}
+
 // lookupLocked counts the fresh vehicles on key in each feed. It returns the
 // most any one feed has and, when that is one, the last configured feed's
 // vehicle: two feeds with a vehicle each on a key are taken to report the same
@@ -252,7 +326,7 @@ func (f *TrustedFeed) lookupLocked(key TripKey, now time.Time) (TrustedVehicle, 
 	var found TrustedVehicle
 	most := 0
 	for _, feed := range f.feeds {
-		eligible := eligibleVehicles(feed.entities[key], now, f.maxAge)
+		eligible := feed.eligibleVehicles(key, now, f.maxAge)
 		if len(eligible) > 0 {
 			found = eligible[len(eligible)-1]
 		}
@@ -264,21 +338,29 @@ func (f *TrustedFeed) lookupLocked(key TripKey, now time.Time) (TrustedVehicle, 
 // eligibleVehicles returns the vehicles on a key that may be used right now, one
 // per vehicle id. A position older than maxAge, or dated more than
 // model.MaxTimestampSkew ahead of now, is not usable, and where a feed repeats
-// a vehicle id the last usable position in feed order stands. Filtering before
+// a vehicle id the freshest usable position stands, with feed order breaking ties. Filtering before
 // the duplicate is resolved is what keeps a bad copy from hiding a good one.
-func eligibleVehicles(candidates []TrustedVehicle, now time.Time, maxAge time.Duration) []TrustedVehicle {
+func (s trustedSnapshot) eligibleVehicles(key TripKey, now time.Time, maxAge time.Duration) []TrustedVehicle {
+	candidates := s.entities[key]
+	latest := now.Add(model.MaxTimestampSkew)
 	out := make([]TrustedVehicle, 0, len(candidates))
 	index := make(map[string]int, len(candidates))
 	for _, v := range candidates {
 		if now.Sub(v.Timestamp) > maxAge {
 			continue
 		}
-		if v.Timestamp.After(now.Add(model.MaxTimestampSkew)) {
+		if v.Timestamp.After(latest) || s.unassignedSince(v.VehicleID, v.Timestamp, latest) {
 			continue
 		}
 		if v.VehicleID == "" {
 			out = append(out, v)
 			continue
+		}
+		if times := s.repeated[v.VehicleID]; len(times) != 0 {
+			after := sort.Search(len(times), func(i int) bool { return times[i].After(latest) })
+			if after > 0 && v.Timestamp.Before(times[after-1]) {
+				continue
+			}
 		}
 		if at, ok := index[v.VehicleID]; ok {
 			out[at] = v
@@ -290,23 +372,12 @@ func eligibleVehicles(candidates []TrustedVehicle, now time.Time, maxAge time.Du
 	return out
 }
 
-// distinctVehicles counts the vehicles in one key's entities, a repeated
-// vehicle id counting once. Entities that name no vehicle count each.
-func distinctVehicles(candidates []TrustedVehicle) int {
-	seen := make(map[string]struct{}, len(candidates))
-	vehicles := 0
-	for _, v := range candidates {
-		if v.VehicleID == "" {
-			vehicles++
-			continue
-		}
-		if _, ok := seen[v.VehicleID]; ok {
-			continue
-		}
-		seen[v.VehicleID] = struct{}{}
-		vehicles++
-	}
-	return vehicles
+// unassignedSince reports whether a newer eligible observation of the same
+// vehicle leaves that trip assignment behind.
+func (s trustedSnapshot) unassignedSince(vehicleID string, at, latest time.Time) bool {
+	times := s.unassignedAt[vehicleID]
+	i := sort.Search(len(times), func(i int) bool { return times[i].After(latest) })
+	return i > 0 && times[i-1].After(at)
 }
 
 // Covers reports whether the feeds have key's trip right now, however many
@@ -323,15 +394,11 @@ func (f *TrustedFeed) Health() []FeedHealth {
 
 	out := make([]FeedHealth, 0, len(f.feeds))
 	for _, feed := range f.feeds {
-		vehicles := 0
-		for _, on := range feed.entities {
-			vehicles += distinctVehicles(on)
-		}
 		out = append(out, FeedHealth{
 			URL:         feed.url,
 			LastSuccess: feed.lastSuccess,
 			LastError:   feed.lastError,
-			Entities:    vehicles,
+			Entities:    feed.vehicles,
 		})
 	}
 	return out

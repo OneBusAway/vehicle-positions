@@ -48,6 +48,8 @@ final class LocationReporter {
     /// Where a report that could not reach the server is kept, and what
     /// uploads it. Without one it is dropped.
     private let history: HistoryUploader?
+    private let serverTripID: Int64?
+    private let onSent: @MainActor () -> Void
     private var lastSentAt: Date?
     private var consecutiveTimestampRejects = 0
     /// Incremented whenever reporting enters `.authExpired` and whenever a new
@@ -67,13 +69,16 @@ final class LocationReporter {
 
     /// `sent` is how many reports of this trip the server already accepted,
     /// before a relaunch: the count carries on from there.
-    init(api: any TrackerAPI, now: @escaping () -> Date, sent: Int = 0, occupancy: OccupancyChoice = .shared,
-         history: HistoryUploader? = nil, onChange: @escaping @MainActor () -> Void = {}) {
+    init(api: any TrackerAPI, now: @escaping () -> Date, sent: Int = 0, serverTripID: Int64? = nil,
+         occupancy: OccupancyChoice = .shared, history: HistoryUploader? = nil,
+         onSent: @escaping @MainActor () -> Void = {}, onChange: @escaping @MainActor () -> Void = {}) {
         self.api = api
         self.now = now
         self.occupancy = occupancy
         fixesSent = sent
+        self.serverTripID = serverTripID
         self.history = history
+        self.onSent = onSent
         self.onChange = onChange
     }
 
@@ -155,6 +160,7 @@ final class LocationReporter {
                 consecutiveTimestampRejects = 0
                 problem = .none
             }
+            onSent()
             return true
         } catch is CancellationError {
             return false
@@ -195,7 +201,7 @@ final class LocationReporter {
                 // Kept before the next report can start, as below, so the
                 // queue keeps the order they were taken in.
                 if let history, let owner {
-                    await history.keep(report, for: owner)
+                    await history.keep(report, for: owner, serverTripID: serverTripID)
                 }
             default:
                 log.warning("dropping location report after HTTP \(code): \(message, privacy: .public)")
@@ -212,7 +218,7 @@ final class LocationReporter {
             // still where the vehicle was. Kept before the next report can
             // start, so the queue keeps the order they were taken in.
             if let history, let owner {
-                await history.keep(report, for: owner)
+                await history.keep(report, for: owner, serverTripID: serverTripID)
             }
         }
         return false

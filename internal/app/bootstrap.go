@@ -32,8 +32,8 @@ func bootstrapAdmin(ctx context.Context, st adminBootstrapStore, email, password
 	// Held to the check every other way of creating a user applies. An
 	// address the admin sign-in form cannot submit would leave an admin
 	// nobody can sign in as, and bootstrap never runs again once one exists.
-	if !api.ValidEmail(email) {
-		return fmt.Errorf("bootstrap admin: email %q is not valid", email)
+	if err := api.ValidateUserEmail(email); err != nil {
+		return fmt.Errorf("bootstrap admin: %w: %q", err, email)
 	}
 	if err := auth.ValidatePassword(password); err != nil {
 		return fmt.Errorf("bootstrap admin: %w", err)

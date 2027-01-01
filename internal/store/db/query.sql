@@ -164,6 +164,11 @@ FROM vehicles
 ORDER BY created_at DESC, id DESC
 LIMIT 1000;
 
+-- name: ListVehicleIdentities :many
+SELECT id, label, agency_tag
+FROM vehicles
+WHERE id = ANY(sqlc.arg(ids)::TEXT[]);
+
 -- name: GetVehicleByID :one
 SELECT id, label, agency_tag, active, created_at, updated_at
 FROM vehicles
@@ -192,6 +197,15 @@ FROM trips
 WHERE user_id = sqlc.arg(user_id) AND vehicle_id = sqlc.arg(vehicle_id)
   AND (end_time IS NULL OR end_time >= sqlc.arg(ended_since));
 
+-- name: ListAssignmentRoster :many
+SELECT u.email AS driver_email, u.name AS driver_name, u.active AS driver_active,
+       v.id AS vehicle_id, v.label AS vehicle_label, v.agency_tag, v.active AS vehicle_active
+FROM user_vehicles uv
+JOIN users u ON u.id = uv.user_id
+JOIN vehicles v ON v.id = uv.vehicle_id
+WHERE u.role IN ('admin', 'driver')
+ORDER BY u.email, v.id;
+
 -- name: CheckUserVehicleAssignmentForShare :one
 -- FOR SHARE makes an unassign wait until the caller's transaction commits, so
 -- the unassign sees a trip the caller starts and refuses, rather than leaving
@@ -215,6 +229,7 @@ SELECT
         WHERE uv.user_id = sqlc.arg(user_id) AND uv.vehicle_id = v.id
     )::boolean AS assigned,
     (t.id IS NOT NULL)::boolean AS has_active_trip,
+    COALESCE(t.id, 0)::bigint AS trip_id,
     COALESCE(t.route_id, '')::text AS trip_route_id,
     COALESCE(t.gtfs_trip_id, '')::text AS trip_gtfs_trip_id,
     t.start_time AS trip_start_time
@@ -228,6 +243,12 @@ WHERE v.id = sqlc.arg(vehicle_id);
 -- transaction commits, so a trip or assignment never lands on a vehicle that
 -- was deactivated while it was being checked.
 SELECT active FROM vehicles WHERE id = $1 FOR SHARE;
+
+-- name: GetVehicleActiveForNoKeyUpdate :one
+-- FOR NO KEY UPDATE serializes StartTrip calls on the same vehicle so trips.id
+-- order matches trip lifecycle order, without blocking SaveLocation's KEY SHARE
+-- foreign-key check on vehicles.
+SELECT active FROM vehicles WHERE id = $1 FOR NO KEY UPDATE;
 
 -- name: GetActiveTripByVehicle :one
 SELECT id, user_id FROM trips WHERE vehicle_id = $1 AND status = 'active';
@@ -309,13 +330,14 @@ ORDER BY v.label, v.id
 LIMIT 1000;
 
 -- name: GetLocationHistory :many
-SELECT latitude, longitude, bearing, speed, accuracy, timestamp, trip_id, received_at
+SELECT id, latitude, longitude, bearing, speed, accuracy, timestamp, trip_id, received_at
 FROM location_points
-WHERE vehicle_id = $1
-  AND timestamp >= $2
-  AND timestamp <= $3
-ORDER BY timestamp DESC
-LIMIT $4;
+WHERE vehicle_id = sqlc.arg(vehicle_id)
+  AND timestamp >= sqlc.arg(window_start)::bigint
+  AND timestamp <= sqlc.arg(window_end)::bigint
+  AND (sqlc.arg(before_id)::bigint = 0 OR timestamp < sqlc.arg(window_end) OR id < sqlc.arg(before_id))
+ORDER BY timestamp DESC, id DESC
+LIMIT sqlc.arg(page_size)::int;
 
 -- name: VehicleExists :one
 SELECT EXISTS(SELECT 1 FROM vehicles WHERE id = $1);
@@ -345,8 +367,9 @@ WHERE t.id = $1;
 -- driven and capped at 10000 points of its own. This bounded batch query is
 -- used by Analytics and ClaimTripsToLearn; the trip-detail page uses the
 -- paginated ListTripLocationPage query below. ClaimTripsToLearn repeats the
--- window below to tell whether a trail reaches its trip's end: change both
--- together.
+-- window below to tell whether a trail reaches its trip's end. Keep eligibility
+-- in sync with ClaimTripsToLearn, ListTripLocationPage,
+-- ListTripLocationTimestampCounts and ListTripLocationExport.
 -- Trail derivation per spec §4.5: location_points.trip_id is a client string,
 -- not trips.id, so trail points are matched by vehicle + driver + time window.
 -- A live point is in the window when it was recorded after the trip started
@@ -398,8 +421,8 @@ ORDER BY t.id, p.timestamp, p.received_at, p.id;
 
 -- name: ListTripLocationPage :many
 -- One bounded page of a single trip's eligible location reports. Keep the
--- eligibility predicates in sync with ListTrails: a trip's points are derived
--- by vehicle, driver and the live/backlog time window, not location_points.trip_id.
+-- eligibility predicates in sync with ListTrails, ListTripLocationExport and
+-- ListTripLocationTimestampCounts.
 SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
        lp.timestamp, lp.trip_id, lp.received_at
 FROM trips t
@@ -424,11 +447,36 @@ WHERE t.id = sqlc.arg('trip_id')
 ORDER BY lp.timestamp ASC, lp.received_at ASC, lp.id ASC
 LIMIT sqlc.arg('page_limit');
 
+-- name: ListTripLocationExport :many
+-- A bounded CSV export of a single trip, newest reports first. Use the same
+-- vehicle, driver and live/backlog time window as ListTripLocationPage.
+SELECT lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = sqlc.arg('trip_id')
+  AND lp.timestamp BETWEEN sqlc.arg('from_timestamp')::bigint AND sqlc.arg('to_timestamp')::bigint
+ORDER BY lp.timestamp DESC, lp.received_at DESC, lp.id DESC
+LIMIT sqlc.arg('page_limit');
+
 -- name: ListTripLocationTimestampCounts :many
 -- Counts eligible location reports per timestamp second for a single trip,
 -- ordered chronologically, so long trips can be partitioned into bounded CSV
 -- windows without loading every full location row into memory. Keep the
--- eligibility predicates in sync with ListTrails and ListTripLocationPage.
+-- eligibility predicates in sync with ListTrails, ListTripLocationPage and
+-- ListTripLocationExport.
 SELECT lp.timestamp, COUNT(*)::bigint AS report_count
 FROM trips t
 JOIN location_points lp
@@ -570,6 +618,14 @@ SELECT * FROM rides WHERE status = $1 ORDER BY started_at DESC, id DESC LIMIT $2
 
 -- name: ListRidesOfAnyStatus :many
 SELECT * FROM rides ORDER BY started_at DESC, id DESC LIMIT $1 OFFSET $2;
+
+-- name: SearchRideHistory :many
+SELECT * FROM rides
+WHERE (sqlc.arg(status)::text = '' OR status = sqlc.arg(status))
+  AND (sqlc.arg(route_id)::text = '' OR route_id = sqlc.arg(route_id))
+  AND (sqlc.arg(end_reason)::text = '' OR end_reason = sqlc.arg(end_reason))
+ORDER BY started_at DESC, id DESC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
 -- A day's trips are its distinct trip_ids: two riders on one trip cover it
 -- once. Ranged on start_date, so idx_rides_start_date reads only the period.
@@ -744,27 +800,19 @@ WHERE id = sqlc.arg(id) AND cleared_at IS NULL;
 UPDATE alert_history SET cleared_at = sqlc.arg(cleared_at)
 WHERE cleared_at IS NULL AND NOT (id = ANY(sqlc.arg(keep)::BIGINT[]));
 
--- name: ListClearedAlerts :many
-SELECT a.id, a.kind, a.vehicle_id, COALESCE(v.label, '')::TEXT AS vehicle_label, a.trip_id,
-       a.gtfs_trip_id, a.route_id, a.raised_at, a.cleared_at
-FROM alert_history a
-LEFT JOIN vehicles v ON v.id = a.vehicle_id
-WHERE a.cleared_at IS NOT NULL
-ORDER BY a.cleared_at DESC, a.id DESC
-LIMIT $1 OFFSET $2;
-
--- name: ListClearedAlertsOfKind :many
-SELECT a.id, a.kind, a.vehicle_id, COALESCE(v.label, '')::TEXT AS vehicle_label, a.trip_id,
-       a.gtfs_trip_id, a.route_id, a.raised_at, a.cleared_at
-FROM alert_history a
-LEFT JOIN vehicles v ON v.id = a.vehicle_id
-WHERE a.cleared_at IS NOT NULL AND a.kind = $1
-ORDER BY a.cleared_at DESC, a.id DESC
-LIMIT $2 OFFSET $3;
-
 -- name: DeleteClearedAlertsBefore :execrows
 -- An open alert is kept, however old: the server is still watching it.
 DELETE FROM alert_history WHERE cleared_at < sqlc.arg(cutoff);
+
+-- name: ListTripAlerts :many
+-- A not_started alert names the vehicle's preceding trip even though it
+-- concerns the next scheduled trip.
+SELECT kind, route_id, raised_at, cleared_at
+FROM alert_history
+WHERE trip_id = sqlc.arg(trip_id)
+  AND raised_at BETWEEN sqlc.arg(started_at) AND sqlc.arg(ended_at)
+  AND kind <> 'not_started'
+ORDER BY raised_at, id;
 
 -- name: ListServiceDayTotals :many
 SELECT service_date, on_time_early_s, on_time_late_s, totals
@@ -842,7 +890,7 @@ VALUES (sqlc.narg(actor_id),
 
 -- name: ListAuditEntries :many
 -- One page of the audit log, newest first, narrowed to one kind of object, one
--- object of that kind, or what one account did, by whichever are given.
+-- object of that kind, what one account did, or inclusive dates.
 -- account_name is the name the account a row is about, or the session it
 -- records, has now: '' for a row about something else, or about an account
 -- since deleted.
@@ -853,6 +901,8 @@ LEFT JOIN users u ON a.object_type IN ('user', 'session') AND u.id::TEXT = a.obj
 WHERE (sqlc.narg(object_type)::TEXT IS NULL OR a.object_type = sqlc.narg(object_type))
   AND (sqlc.narg(object_id)::TEXT IS NULL OR a.object_id = sqlc.narg(object_id))
   AND (sqlc.narg(actor_id)::BIGINT IS NULL OR a.actor_id = sqlc.narg(actor_id))
+  AND (sqlc.narg(from_date)::DATE IS NULL OR (a.at AT TIME ZONE sqlc.arg(timezone)::TEXT)::DATE >= sqlc.narg(from_date))
+  AND (sqlc.narg(through_date)::DATE IS NULL OR (a.at AT TIME ZONE sqlc.arg(timezone)::TEXT)::DATE <= sqlc.narg(through_date))
 ORDER BY a.id DESC
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
@@ -862,9 +912,9 @@ LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 DELETE FROM audit_log WHERE at < sqlc.arg(cutoff);
 
 -- name: CreateRiderNotice :one
-INSERT INTO rider_notices (effect, cause, header, description, url, starts_at, ends_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at;
+INSERT INTO rider_notices (effect, cause, header, description, url, starts_at, ends_at, language, translations)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations;
 
 -- name: AddRiderNoticeTarget :exec
 INSERT INTO rider_notice_targets (notice_id, position, route_id, stop_id)
@@ -876,7 +926,7 @@ DELETE FROM rider_notice_targets WHERE notice_id = $1;
 -- name: GetRiderNoticeForUpdate :one
 -- Locks the notice for the rest of the transaction, so two changes to it
 -- cannot cross and each one's audit row has the fields it really replaced.
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE id = $1
 FOR UPDATE;
@@ -884,20 +934,20 @@ FOR UPDATE;
 -- name: UpdateRiderNotice :one
 UPDATE rider_notices
 SET effect = $2, cause = $3, header = $4, description = $5, url = $6, starts_at = $7, ends_at = $8,
-    updated_at = NOW()
+    updated_at = NOW(), language = $9, translations = $10
 WHERE id = $1
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at;
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations;
 
 -- name: EndRiderNotice :one
 UPDATE rider_notices
 SET ended_at = sqlc.arg(ended_at), updated_at = NOW()
 WHERE id = $1
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at;
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations;
 
 -- name: ListOpenRiderNotices :many
 -- The notices not ended by hand whose end has not passed: the ones the board
 -- is seeded with.
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE ended_at IS NULL AND (ends_at IS NULL OR ends_at > sqlc.arg(now))
 ORDER BY starts_at, id;
@@ -909,7 +959,7 @@ WHERE notice_id = ANY(sqlc.arg(notice_ids)::BIGINT[])
 ORDER BY notice_id, position;
 
 -- name: GetRiderNotice :one
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE id = $1;
 
@@ -917,9 +967,12 @@ WHERE id = $1;
 -- One page of the notices that have ended, by hand or because their end has
 -- passed, the latest to end first. A notice ended by hand ended then, whatever
 -- its planned end. The id tiebreaker makes the order total.
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
-WHERE ended_at IS NOT NULL OR ends_at <= sqlc.arg(now)
+WHERE (ended_at IS NOT NULL OR ends_at <= sqlc.arg(now))
+  AND (sqlc.arg(search)::text = ''
+       OR strpos(lower(header), lower(sqlc.arg(search)::text)) > 0
+       OR strpos(lower(description), lower(sqlc.arg(search)::text)) > 0)
 ORDER BY COALESCE(ended_at, ends_at) DESC, id DESC
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
@@ -1021,7 +1074,7 @@ SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id, 
 FROM alert_history ah
 LEFT JOIN vehicles v ON v.id = ah.vehicle_id
 LEFT JOIN LATERAL (
-    SELECT id, payload
+    SELECT id, payload, created_at
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
       AND status != 'failed'
@@ -1035,7 +1088,7 @@ LEFT JOIN LATERAL (
               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
           )
       )
-    ORDER BY id DESC
+    ORDER BY created_at DESC, id DESC
     LIMIT 1
 ) awo ON true
 WHERE ah.cleared_at IS NULL
@@ -1044,11 +1097,17 @@ WHERE ah.cleared_at IS NULL
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
         AND (
-            (c.alert_history_id = ah.id AND (awo.id IS NULL OR c.id > awo.id))
+            (
+                c.alert_history_id = ah.id
+                AND (
+                    awo.id IS NULL
+                    OR (c.created_at, c.id) > (awo.created_at, awo.id)
+                )
+            )
             OR (
                 c.alert_history_id IS NULL
                 AND awo.id IS NOT NULL
-                AND c.id > awo.id
+                AND (c.created_at, c.id) > (awo.created_at, awo.id)
                 AND c.payload->>'kind' = ah.kind
                 AND (c.payload->>'trip_id')::bigint = ah.trip_id
                 AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
@@ -1066,11 +1125,12 @@ ORDER BY ah.id;
 -- every cleared alert with every cleared post.
 SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id,
        ah.raised_at, ah.cleared_at,
+       awo.created_at AS raised_event_created_at,
        COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label
 FROM alert_history ah
 LEFT JOIN vehicles v ON v.id = ah.vehicle_id
 JOIN LATERAL (
-    SELECT id, payload
+    SELECT id, payload, created_at
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
       AND status != 'failed'
@@ -1084,7 +1144,7 @@ JOIN LATERAL (
               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
           )
       )
-    ORDER BY id DESC
+    ORDER BY created_at DESC, id DESC
     LIMIT 1
 ) awo ON true
 WHERE ah.cleared_at IS NOT NULL
@@ -1092,14 +1152,14 @@ WHERE ah.cleared_at IS NOT NULL
       SELECT 1
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
-        AND c.id > awo.id
+        AND (c.created_at, c.id) > (awo.created_at, awo.id)
         AND c.alert_history_id = ah.id
   )
   AND NOT EXISTS (
       SELECT 1
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
-        AND c.id > awo.id
+        AND (c.created_at, c.id) > (awo.created_at, awo.id)
         AND c.alert_history_id IS NULL
         AND c.payload->>'kind' = ah.kind
         AND (c.payload->>'trip_id')::bigint = ah.trip_id
@@ -1108,7 +1168,7 @@ WHERE ah.cleared_at IS NOT NULL
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
       WHERE later.event_type = 'raised'
-        AND later.id > awo.id
+        AND (later.created_at, later.id) > (awo.created_at, awo.id)
         AND later.payload->>'kind' = ah.kind
         AND (later.payload->>'trip_id')::bigint = ah.trip_id
         AND later.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
@@ -1127,6 +1187,8 @@ INSERT INTO alert_webhook_outbox (
             WHERE kind = (sqlc.arg(payload)::jsonb)->>'kind'
               AND trip_id = ((sqlc.arg(payload)::jsonb)->>'trip_id')::bigint
               AND gtfs_trip_id = (sqlc.arg(payload)::jsonb)->>'gtfs_trip_id'
+              AND date_trunc('microsecond', raised_at) =
+                  date_trunc('microsecond', ((sqlc.arg(payload)::jsonb)->>'since')::timestamptz)
               AND cleared_at IS NULL
             ORDER BY id DESC
             LIMIT 1
@@ -1143,23 +1205,27 @@ ON CONFLICT (event_id) DO NOTHING
 RETURNING id;
 
 -- name: ClaimPendingAlertWebhooks :many
+-- claimed_until holds the claim lease separately from next_attempt_at so a
+-- claim lease is never confused with a scheduled Retry-After deadline in
+-- ListScheduledAlertWebhookRetries.
 UPDATE alert_webhook_outbox
-SET next_attempt_at = sqlc.arg(claimed_until)
+SET claimed_until = sqlc.arg(claimed_until)
 WHERE id IN (
     SELECT pending.id
     FROM alert_webhook_outbox pending
     WHERE pending.status = 'pending'
       AND pending.next_attempt_at <= sqlc.arg(now)
+      AND (pending.claimed_until IS NULL OR pending.claimed_until <= sqlc.arg(now))
       AND NOT EXISTS (
           SELECT 1
           FROM alert_webhook_outbox r
           WHERE r.status = 'pending'
-            AND r.id < pending.id
+            AND (r.created_at, r.id) < (pending.created_at, pending.id)
             AND r.payload->>'kind' = pending.payload->>'kind'
             AND (r.payload->>'trip_id')::bigint = (pending.payload->>'trip_id')::bigint
             AND r.payload->>'gtfs_trip_id' = pending.payload->>'gtfs_trip_id'
       )
-    ORDER BY pending.id
+    ORDER BY pending.created_at, pending.id
     LIMIT sqlc.arg(limit_count)
     FOR UPDATE SKIP LOCKED
 )
@@ -1169,13 +1235,15 @@ RETURNING id, event_id, alert_history_id, event_type, payload, status, attempts,
 UPDATE alert_webhook_outbox
 SET status = 'delivered',
     delivered_at = sqlc.arg(delivered_at),
-    attempts = sqlc.arg(attempts)
+    attempts = sqlc.arg(attempts),
+    claimed_until = NULL
 WHERE id = sqlc.arg(id);
 
 -- name: FailAlertWebhookAttempt :exec
 UPDATE alert_webhook_outbox
 SET attempts = sqlc.arg(attempts),
     next_attempt_at = sqlc.arg(next_attempt_at),
+    claimed_until = NULL,
     status = CASE WHEN sqlc.arg(attempts)::int >= sqlc.arg(max_attempts)::int THEN 'failed' ELSE 'pending' END,
     last_error = sqlc.arg(last_error)
 WHERE id = sqlc.arg(id);
@@ -1200,7 +1268,7 @@ WHERE status IN ('delivered', 'failed')
 
 -- name: ReleaseClaimedAlertWebhooks :exec
 UPDATE alert_webhook_outbox
-SET next_attempt_at = sqlc.arg(now)
+SET claimed_until = NULL
 WHERE id = ANY(sqlc.arg(ids)::BIGINT[]) AND status = 'pending';
 
 -- name: CountPendingAlertWebhooks :one
@@ -1214,6 +1282,27 @@ SELECT COUNT(*)::int
 FROM alert_webhook_outbox
 WHERE status = 'failed';
 
+-- name: CountRetryableAlertWebhooks :one
+-- The posts RetryAllFailedAlertWebhooks would send again: keep the two WHERE
+-- clauses the same.
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE alert_webhook_outbox.status = 'failed'
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  );
+
 -- name: ListFailedAlertWebhooks :many
 SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error, created_at,
   EXISTS (
@@ -1221,11 +1310,65 @@ SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error
       WHERE alert_webhook_outbox.event_type = 'raised'
         AND ended.id = alert_webhook_outbox.alert_history_id
         AND ended.cleared_at IS NOT NULL
-  ) AS alert_over
+  ) AS alert_over,
+  EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  ) AS superseded
 FROM alert_webhook_outbox
 WHERE status = 'failed'
 ORDER BY id DESC
 LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
+
+-- name: ListRecentAlertWebhooks :many
+-- Keep the WHERE predicate identical to CountRecentAlertWebhooks.
+SELECT id, event_id, alert_history_id, event_type, payload, status, attempts,
+  next_attempt_at, last_error, created_at, delivered_at,
+  EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  ) AS alert_over,
+  EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  ) AS superseded
+FROM alert_webhook_outbox
+WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text)
+  AND (sqlc.narg(kind)::text IS NULL OR payload->>'kind' = sqlc.narg(kind)::text)
+  AND (
+      sqlc.narg(gtfs_trip_id)::text IS NULL
+      OR payload->>'gtfs_trip_id' = sqlc.narg(gtfs_trip_id)::text
+      OR (sqlc.narg(trip_id)::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = sqlc.narg(trip_id)::bigint)
+  )
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
+
+-- name: CountRecentAlertWebhooks :one
+-- Keep the WHERE predicate identical to ListRecentAlertWebhooks; counting
+-- stops at cap_count (alerting.WebhookDeliveryCountCap).
+SELECT COUNT(*)::int
+FROM (
+    SELECT 1
+    FROM alert_webhook_outbox
+    WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text)
+      AND (sqlc.narg(kind)::text IS NULL OR payload->>'kind' = sqlc.narg(kind)::text)
+      AND (
+          sqlc.narg(gtfs_trip_id)::text IS NULL
+          OR payload->>'gtfs_trip_id' = sqlc.narg(gtfs_trip_id)::text
+          OR (sqlc.narg(trip_id)::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = sqlc.narg(trip_id)::bigint)
+      )
+    LIMIT sqlc.arg(cap_count)
+) AS matching;
 
 -- name: RetryFailedAlertWebhook :execrows
 -- A raised post is left failed once its alert is over with no cleared post to
@@ -1236,12 +1379,14 @@ UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
+    claimed_until = NULL,
     last_error = ''
 WHERE alert_webhook_outbox.id = $2
   AND alert_webhook_outbox.status = 'failed'
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
-      WHERE later.id > alert_webhook_outbox.id
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
         AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
@@ -1259,11 +1404,13 @@ UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
+    claimed_until = NULL,
     last_error = ''
 WHERE alert_webhook_outbox.status = 'failed'
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
-      WHERE later.id > alert_webhook_outbox.id
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
         AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
@@ -1274,3 +1421,93 @@ WHERE alert_webhook_outbox.status = 'failed'
         AND ended.id = alert_webhook_outbox.alert_history_id
         AND ended.cleared_at IS NOT NULL
   );
+
+-- name: StartAlertWebhookAttempt :one
+INSERT INTO alert_webhook_attempts (attempt_key, outbox_id, started_at)
+VALUES (sqlc.arg(attempt_key), sqlc.arg(outbox_id), sqlc.arg(started_at))
+ON CONFLICT (attempt_key) DO NOTHING
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at;
+
+-- name: GetAlertWebhookAttemptByKey :one
+SELECT id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+       http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+       retry_decision, next_attempt_at
+FROM alert_webhook_attempts
+WHERE attempt_key = sqlc.arg(attempt_key);
+
+-- name: CompleteAlertWebhookAttempt :one
+UPDATE alert_webhook_attempts
+SET completed_at        = sqlc.arg(completed_at),
+    duration_ms         = sqlc.arg(duration_ms),
+    http_status         = sqlc.narg(http_status),
+    outcome             = sqlc.arg(outcome),
+    failure_reason      = sqlc.narg(failure_reason),
+    retry_after_ms      = sqlc.narg(retry_after_ms),
+    retry_after_clamped = sqlc.arg(retry_after_clamped),
+    retry_decision      = sqlc.narg(retry_decision),
+    next_attempt_at     = sqlc.narg(next_attempt_at)
+WHERE attempt_key = sqlc.arg(attempt_key)
+  AND outcome = 'in_progress'
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at;
+
+-- name: RecordAlertWebhookAttemptRetryDecision :one
+UPDATE alert_webhook_attempts
+SET retry_decision  = sqlc.arg(retry_decision),
+    next_attempt_at = sqlc.narg(next_attempt_at)
+WHERE attempt_key = sqlc.arg(attempt_key)
+  AND outcome <> 'in_progress'
+  AND retry_decision IS NULL
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at;
+
+-- name: GetAlertWebhookOutboxAttemptMeta :one
+SELECT id, attempts_pruned_at
+FROM alert_webhook_outbox
+WHERE id = sqlc.arg(outbox_id);
+
+-- name: GetAlertWebhookOutbox :one
+SELECT id, event_id, alert_history_id, event_type, payload, status, attempts,
+  next_attempt_at, created_at, delivered_at,
+  EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  ) AS alert_over,
+  EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  ) AS superseded
+FROM alert_webhook_outbox
+WHERE alert_webhook_outbox.id = sqlc.arg(id);
+
+-- name: ListAlertWebhookAttempts :many
+SELECT id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+       http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+       retry_decision, next_attempt_at
+FROM alert_webhook_attempts
+WHERE outbox_id = sqlc.arg(outbox_id)
+ORDER BY started_at DESC, id DESC
+LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
+
+-- name: AcquireAlertWebhookPruneLock :exec
+SELECT pg_advisory_xact_lock(sqlc.arg(lock_key)::bigint);
+
+-- name: PruneAlertWebhookAttempts :many
+DELETE FROM alert_webhook_attempts
+WHERE started_at < sqlc.arg(cutoff)
+RETURNING outbox_id;
+
+-- name: MarkAlertWebhookOutboxAttemptsPruned :exec
+UPDATE alert_webhook_outbox
+SET attempts_pruned_at = GREATEST(attempts_pruned_at, sqlc.arg(pruned_at))
+WHERE id = ANY(sqlc.arg(ids)::bigint[]);

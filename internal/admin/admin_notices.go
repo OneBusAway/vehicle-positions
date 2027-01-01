@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +16,8 @@ import (
 
 // noticePageStore is the database behind the Rider notices page.
 type noticePageStore interface {
-	store.NoticeReader
+	GetNotice(ctx context.Context, id int64) (*notices.Notice, error)
+	store.EndedNoticeSearcher
 	notices.Writer
 }
 
@@ -210,7 +213,7 @@ func newNoticeCover(t notices.Target, ix *rider.Index) noticeCover {
 	if t.StopID != "" {
 		name := "Stop " + t.StopID
 		if ix != nil {
-			if stop, ok := ix.Stop(t.StopID); ok && stop.Name != "" {
+			if stop, ok := ix.StopOrStation(t.StopID); ok && stop.Name != "" {
 				name = stop.Name
 			}
 		}
@@ -235,7 +238,7 @@ func targetWords(t notices.Target) string {
 }
 
 // noticeWhy says what the feed leaves out of the posting p, and why.
-func noticeWhy(p notices.Posting, ix *rider.Index) string {
+func noticeWhy(p *notices.Posting, ix *rider.Index) string {
 	if ix == nil {
 		return "No schedule is loaded, so apps could not place this notice. It goes out again once one is."
 	}
@@ -266,7 +269,7 @@ func joinWords(words []string) string {
 	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
 }
 
-func newNoticeRow(p notices.Posting, ix *rider.Index, axis noticeAxis, now time.Time) noticeRow {
+func newNoticeRow(p *notices.Posting, ix *rider.Index, axis noticeAxis, now time.Time) noticeRow {
 	n := p.Notice
 	loc := axis.start.Location()
 	row := noticeRow{
@@ -334,8 +337,12 @@ func noticesHeadline(inFeed int) string {
 	}
 }
 
-func noticesPageURL(page int) string {
-	return "/admin/notices?page=" + strconv.Itoa(page) + "#ended"
+func noticesPageURL(page int, search string) string {
+	q := url.Values{"page": {strconv.Itoa(page)}}
+	if search != "" {
+		q.Set("q", search)
+	}
+	return "/admin/notices?" + q.Encode() + "#ended"
 }
 
 // noticesPage renders the notices that have not ended on a time axis, read
@@ -357,9 +364,19 @@ func writtenNotice(r *http.Request) int64 {
 
 func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
-	page := adminPageNumber(r.URL.Query())
-	ended, err := ui.noticeStore.ListEndedNotices(r.Context(), now, adminPageSize+1, adminPageOffset(page))
-	if err != nil {
+	query := r.URL.Query()
+	page := adminPageNumber(query)
+	search := strings.TrimSpace(query.Get("q"))
+
+	// A search that is refused is shown with its error, and the notices that
+	// have not ended are listed as ever.
+	status := http.StatusOK
+	var ended []notices.Notice
+	var err error
+	problem := searchProblem(search)
+	if problem != "" {
+		status = http.StatusBadRequest
+	} else if ended, err = ui.noticeStore.SearchEndedNotices(r.Context(), now, search, adminPageSize+1, adminPageOffset(page)); err != nil {
 		slog.Error("rider notices: list ended notices", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -377,7 +394,8 @@ func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 	snap := ui.notices.Snapshot(now)
 	rows := make([]noticeRow, 0, len(snap.Postings))
 	inFeed := 0
-	for _, p := range snap.Postings {
+	for i := range snap.Postings {
+		p := &snap.Postings[i]
 		if p.InFeed() {
 			inFeed++
 		}
@@ -388,7 +406,7 @@ func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 		endedRows = append(endedRows, newEndedNoticeRow(n, ix, loc, now))
 	}
 
-	ui.renderAdmin(w, r, http.StatusOK, "notices.html", map[string]interface{}{
+	ui.renderAdmin(w, r, status, "notices.html", map[string]interface{}{
 		"Title":    "Rider notices",
 		"Page":     "notices",
 		"Headline": noticesHeadline(inFeed),
@@ -398,11 +416,13 @@ func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 		"Days":     axis.days(now),
 		"NowLeft":  percent(axis.at(now)),
 		"NowClock": now.In(loc).Format("15:04"),
+		"Error":    problem,
 		"Ended":    endedRows,
+		"Search":   search,
 		"Shown":    newPagerCount(len(endedRows), "ended notice", "ended notices"),
 		"PageNum":  page,
 		"HasMore":  hasMore,
-		"PrevURL":  noticesPageURL(page - 1),
-		"NextURL":  noticesPageURL(page + 1),
+		"PrevURL":  noticesPageURL(page-1, search),
+		"NextURL":  noticesPageURL(page+1, search),
 	})
 }

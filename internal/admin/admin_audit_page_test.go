@@ -151,7 +151,7 @@ func TestAuditPage_Rows(t *testing.T) {
 	assert.Contains(t, body, `<span class="muted">Label</span> Old &rarr; Renamed`)
 	assert.NotContains(t, body, `<span class="muted">Agency tag</span>`, "an unchanged field is not listed")
 	assert.Contains(t, body, `<a href="/admin/audit?actor=7">ops@example.org</a><span class="sub num">198.51.100.9</span>`)
-	assert.Contains(t, body, `14:05<span class="sub">20 Nov</span>`, "times are on the page's clock, UTC with no schedule")
+	assert.Contains(t, body, `14:05<span class="sub">`+formatDay(at, time.UTC, time.Now())+`</span>`, "times are on the page's clock, UTC with no schedule")
 
 	assert.Contains(t, body, `Created account <a href="/admin/audit?id=5&amp;type=user">Administrator</a>`)
 	assert.Contains(t, body, `<span class="muted">Server</span>`, "a change the server made has no admin")
@@ -161,6 +161,21 @@ func TestAuditPage_Rows(t *testing.T) {
 
 	assert.Contains(t, body, `Ended trip <a href="/admin/audit?id=12&amp;type=trip">12</a>`)
 	assert.Contains(t, body, `<span class="muted">Status</span> Running &rarr; Ended`)
+}
+
+func TestAuditPage_WebhookRows(t *testing.T) {
+	log := &apitest.FakeAuditLog{Entries: []audit.AuditEntry{
+		{ObjectType: audit.AuditAlertWebhook, ObjectID: "all", Action: audit.AuditRetryAll},
+		{ObjectType: audit.AuditAlertWebhook, ObjectID: "test", Action: audit.AuditTest},
+	}}
+	mux := newAuditMux(t, log)
+
+	body := getAdminPage(t, mux, "/admin/audit")
+	assert.Contains(t, body, `Retried <a href="/admin/audit?id=all&amp;type=alert_webhook">all failed alert webhooks</a>`)
+	assert.Contains(t, body, `Sent <a href="/admin/audit?id=test&amp;type=alert_webhook">test alert webhook</a>`)
+
+	body = getAdminPage(t, mux, "/admin/audit?type=alert_webhook&id=all")
+	assert.Contains(t, body, "History of all failed alert webhooks")
 }
 
 // TestAuditPage_Filters checks the page asks the store for what its query
@@ -185,12 +200,25 @@ func TestAuditPage_Filters(t *testing.T) {
 		assert.Equal(t, audit.AuditFilter{Limit: adminPageSize + 1}, log.Asked[0])
 	})
 
+	t.Run("dates carried between pages and chips", func(t *testing.T) {
+		log := &apitest.FakeAuditLog{Entries: make([]audit.AuditEntry, adminPageSize+1)}
+		body := getAdminPage(t, newAuditMux(t, log), "/admin/audit?actor=7&from=2025-11-20&through=2025-11-22")
+		require.Len(t, log.Asked, 1)
+		assert.Equal(t, "UTC", log.Asked[0].Timezone)
+		assert.Contains(t, body, `name="from" value="2025-11-20"`)
+		assert.Contains(t, body, `name="through" value="2025-11-22"`)
+		assert.Contains(t, body, `href="/admin/audit?actor=7&amp;from=2025-11-20&amp;page=2&amp;through=2025-11-22"`)
+		assert.Contains(t, body, `href="/admin/audit?from=2025-11-20&amp;through=2025-11-22&amp;type=session"`)
+		assert.Contains(t, body, `href="/admin/audit?actor=7">Clear dates`)
+	})
+
 	for query, want := range map[string]string{
 		"type=driver": "type must be vehicle, user, trip, api_key, session, notice or alert_webhook",
 		"id=v-12":     "id needs a type",
 		"actor=ops":   "actor must be a user id",
 		"actor=0":     "actor must be a user id",
 		"actor=-7":    "actor must be a user id",
+		"from=bad":    "from must be a date in YYYY-MM-DD form",
 	} {
 		t.Run("refuses "+query, func(t *testing.T) {
 			log := &apitest.FakeAuditLog{}

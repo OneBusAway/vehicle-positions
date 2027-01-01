@@ -24,10 +24,17 @@ type TripSummary struct {
 type TripFilter struct {
 	Status    string // "", "active", "completed"
 	VehicleID string // "" = all
+	RouteID   string // exact stored GTFS route ID, or "" for all
 	UserID    int64  // 0 = all; users.id is a bigserial, so 0 is never a real driver
 	Q         string // ILIKE substring on driver name, route_id, gtfs_trip_id
 	Limit     int    // callers pass limit+1 to detect hasMore
 	Offset    int
+	// StartedFrom and StartedThrough are inclusive civil dates stored at
+	// midnight UTC. StartDateLocation selects the clock used to read them
+	// against trip start times and defaults to UTC.
+	StartedFrom       *time.Time
+	StartedThrough    *time.Time
+	StartDateLocation *time.Location
 }
 
 // TripLister lists trip summaries with optional filters, for the admin trips page.
@@ -47,3 +54,13 @@ var ServiceDatePattern = regexp.MustCompile(`^[0-9]{8}$`)
 // GtfsDateLayout is the GTFS calendar date format the schedule index
 // takes.
 const GtfsDateLayout = "20060102"
+
+// ValidServiceDate reports whether s matches ServiceDatePattern and names a
+// real calendar date in GtfsDateLayout.
+func ValidServiceDate(s string) bool {
+	if !ServiceDatePattern.MatchString(s) {
+		return false
+	}
+	_, err := time.Parse(GtfsDateLayout, s)
+	return err == nil
+}

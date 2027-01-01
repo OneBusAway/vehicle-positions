@@ -16,6 +16,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,9 +42,11 @@ func (m *mockUserGetter) GetUser(ctx context.Context, id int64) (*store.UserResp
 type mockUserCreator struct {
 	user *store.UserResponse
 	err  error
+	name string
 }
 
 func (m *mockUserCreator) CreateUser(ctx context.Context, name, email, password, role string) (*store.UserResponse, error) {
+	m.name = name
 	return m.user, m.err
 }
 
@@ -383,6 +386,18 @@ func TestHandleCreateUser_NoPasswordInResponse(t *testing.T) {
 	assert.False(t, hasPasswordHash, "password_hash must not be in response")
 }
 
+func TestHandleCreateUser_TrimsName(t *testing.T) {
+	users := &mockUserCreator{user: newSampleUser()}
+	body := `{"name":"  Alice ","email":"alice@example.com","password":"securepass","role":"admin"}`
+	req := httptest.NewRequest("POST", "/api/v1/admin/users", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	HandleCreateUser(users)(w, req)
+
+	assert.Equal(t, http.StatusCreated, w.Code)
+	assert.Equal(t, "Alice", users.name)
+}
+
 func TestHandleCreateUser_Validation(t *testing.T) {
 	handler := HandleCreateUser(&mockUserCreator{})
 
@@ -394,6 +409,11 @@ func TestHandleCreateUser_Validation(t *testing.T) {
 		{
 			name:    "missing name",
 			body:    `{"email":"a@b.com","password":"securepass","role":"driver"}`,
+			wantErr: "name is required",
+		},
+		{
+			name:    "name of only spaces",
+			body:    `{"name":"   ","email":"a@b.com","password":"securepass","role":"driver"}`,
 			wantErr: "name is required",
 		},
 		{
@@ -547,8 +567,7 @@ func TestHandleCreateUser_ContentTypeWithCharsetAccepted(t *testing.T) {
 
 func TestHandleCreateUser_BodyTooLarge(t *testing.T) {
 	handler := HandleCreateUser(&mockUserCreator{})
-	// 1<<10 = 1024 bytes limit; send >1025 bytes
-	body := `{"name":"` + strings.Repeat("A", 1100) + `","email":"a@b.com","password":"securepass","role":"driver"}`
+	body := `{"name":"` + strings.Repeat("A", 8<<10) + `","email":"a@b.com","password":"securepass","role":"driver"}`
 	req := httptest.NewRequest("POST", "/api/v1/admin/users", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -556,6 +575,31 @@ func TestHandleCreateUser_BodyTooLarge(t *testing.T) {
 
 	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 	assert.Equal(t, "request body too large", apitest.DecodeErrorResponse(t, w))
+}
+
+// TestUserHandlers_LongestTextFits: the longest name and email fit in the
+// body, even with every character in the longest form JSON has.
+func TestUserHandlers_LongestTextFits(t *testing.T) {
+	const domain = "@example.com"
+	fields := `{"name":"` + strings.Repeat(`\ud83d\ude8c`, httpx.MaxFieldLength) +
+		`","email":"` + strings.Repeat(`\ud83d\ude8c`, httpx.MaxFieldLength-len(domain)) + domain +
+		`","password":"` + strings.Repeat("p", 72) + `","role":"driver"`
+
+	t.Run("create", func(t *testing.T) {
+		creator := &mockUserCreator{user: newSampleUser()}
+		req := httptest.NewRequest("POST", "/api/v1/admin/users", strings.NewReader(fields+"}"))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		HandleCreateUser(creator)(w, req)
+
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		assert.Equal(t, strings.Repeat("🚌", httpx.MaxFieldLength), creator.name)
+	})
+	t.Run("update", func(t *testing.T) {
+		updater := &apitest.MockUserUpdater{User: newSampleUser(), GetUserResp: &store.UserResponse{ID: 1, Role: "driver", Active: true}}
+		w := putUser(t, updater, 1, fields+`,"active":true}`)
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	})
 }
 
 // --- Update User ---
@@ -664,6 +708,23 @@ func TestHandleUpdateUser_MissingName(t *testing.T) {
 	assert.Equal(t, "name is required", apitest.DecodeErrorResponse(t, w))
 }
 
+func TestHandleUpdateUser_NameOfOnlySpaces(t *testing.T) {
+	users := &apitest.MockUserUpdater{}
+	w := putUser(t, users, 1, `{"name":"   ","email":"a@b.com","role":"driver"}`)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, "name is required", apitest.DecodeErrorResponse(t, w))
+	assert.Zero(t, users.UpdateUserCalls)
+}
+
+func TestHandleUpdateUser_TrimsName(t *testing.T) {
+	users := &apitest.MockUserUpdater{User: newSampleUser(), GetUserResp: &store.UserResponse{ID: 1, Role: "driver", Active: true}}
+	w := putUser(t, users, 1, `{"name":"  Alice ","email":"alice@example.com","role":"driver"}`)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "Alice", users.UpdatedName)
+}
+
 func TestHandleUpdateUser_MissingEmail(t *testing.T) {
 	handler := HandleUpdateUser(&apitest.MockUserUpdater{})
 	body := `{"name":"Alice","role":"driver"}`
@@ -767,7 +828,7 @@ func TestHandleUpdateUser_DBError(t *testing.T) {
 
 func TestHandleUpdateUser_BodyTooLarge(t *testing.T) {
 	handler := HandleUpdateUser(&apitest.MockUserUpdater{})
-	body := `{"name":"` + strings.Repeat("A", 1100) + `","email":"a@b.com","role":"driver"}`
+	body := `{"name":"` + strings.Repeat("A", 8<<10) + `","email":"a@b.com","role":"driver"}`
 	req := httptest.NewRequest("PUT", "/api/v1/admin/users/1", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	req.SetPathValue("id", "1")
@@ -887,8 +948,8 @@ func TestHandleDeleteUser_LastActiveAdmin(t *testing.T) {
 	assert.Equal(t, "cannot delete the last active admin", apitest.DecodeErrorResponse(t, w))
 }
 
-// TestHandleListUsers_FilterParams is the validation table for the search and
-// role filters. Every case asserts the filter the handler handed the store,
+// TestHandleListUsers_FilterParams covers validation for the search, role
+// and activity filters. Every case asserts the filter passed to the store,
 // or the exact error message, so a case can't pass for the wrong reason. The
 // 255/256 pair is the boundary guard on q's length cap.
 func TestHandleListUsers_FilterParams(t *testing.T) {
@@ -902,9 +963,11 @@ func TestHandleListUsers_FilterParams(t *testing.T) {
 		wantError  string
 		wantQ      string
 		wantRole   string
+		wantSeen   string
 	}{
 		{name: "no filters", query: "", wantStatus: http.StatusOK},
 		{name: "search term", query: "?q=amina", wantStatus: http.StatusOK, wantQ: "amina"},
+		{name: "spaces around the search term", query: "?q=+amina+", wantStatus: http.StatusOK, wantQ: "amina"},
 		{name: "empty q does not filter", query: "?q=", wantStatus: http.StatusOK},
 		{name: "role driver", query: "?role=driver", wantStatus: http.StatusOK, wantRole: "driver"},
 		{name: "role admin", query: "?role=admin", wantStatus: http.StatusOK, wantRole: "admin"},
@@ -912,6 +975,8 @@ func TestHandleListUsers_FilterParams(t *testing.T) {
 		{name: "unknown role", query: "?role=superuser", wantStatus: http.StatusBadRequest, wantError: roleError},
 		{name: "role is case-sensitive", query: "?role=Driver", wantStatus: http.StatusBadRequest, wantError: roleError},
 		{name: "both filters", query: "?q=amina&role=driver", wantStatus: http.StatusOK, wantQ: "amina", wantRole: "driver"},
+		{name: "sign-in activity", query: "?seen=never", wantStatus: http.StatusOK, wantSeen: model.UserSeenNever},
+		{name: "invalid activity", query: "?seen=all", wantStatus: http.StatusBadRequest, wantError: "seen must be never, recent or older"},
 		{
 			name:       "q at the maximum length",
 			query:      "?q=" + strings.Repeat("a", httpx.MaxFieldLength),
@@ -953,6 +1018,7 @@ func TestHandleListUsers_FilterParams(t *testing.T) {
 			}
 			assert.Equal(t, tt.wantQ, store.GotFilter.Q, "q passed to the store")
 			assert.Equal(t, tt.wantRole, store.GotFilter.Role, "role passed to the store")
+			assert.Equal(t, tt.wantSeen, store.GotFilter.Seen, "seen passed to the store")
 		})
 	}
 }

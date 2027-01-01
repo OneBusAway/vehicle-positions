@@ -379,6 +379,21 @@ func TestBuildIndex_ErrorsWithoutTimezone(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// TestBuildIndex_TimezoneTrimmed: a feed that pads its columns with spaces
+// still loads.
+func TestBuildIndex_TimezoneTrimmed(t *testing.T) {
+	ix, err := BuildIndex(fixtureStatic(t, " America/Los_Angeles  "), "x", time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, "America/Los_Angeles", ix.Timezone().String())
+}
+
+// TestBuildIndex_ErrorsOnBlankTimezone: a timezone of only spaces is refused,
+// not loaded as UTC.
+func TestBuildIndex_ErrorsOnBlankTimezone(t *testing.T) {
+	_, err := BuildIndex(fixtureStatic(t, "   "), "x", time.Now())
+	assert.Error(t, err)
+}
+
 // shapeDistScale recovers the unit of shape_dist_traveled from its last value.
 // The case that matters is a feed already in metres whose last stop falls short
 // of the end of the shape: GTFS permits that, and reading the shortfall as a
@@ -778,4 +793,40 @@ func TestBuildIndex_AgenciesAndLanguage(t *testing.T) {
 		"routes.txt": "route_id,route_short_name,route_long_name,route_type\nR1,1,Straight,3\nR2,2,Loop,3\n",
 	})
 	assert.Equal(t, []string{"Test_id"}, ix.AgencyIDs())
+}
+
+func TestServiceDateAfterSkippedMidnight(t *testing.T) {
+	ix, err := BuildIndex(fixtureStatic(t, "America/Santiago"), "fixture", fixtureLoadedAt)
+	require.NoError(t, err)
+	// September 6 starts at 01:00. On September 7, 00:30 is still part of
+	// the September 6 service day even though that day had no 00:30.
+	afterMidnight := time.Date(2026, 9, 7, 0, 30, 0, 0, ix.Timezone())
+	assert.Equal(t, "20260906", ix.ServiceDate(afterMidnight))
+}
+
+func TestIndexDiscardsBacktrackingStopDistances(t *testing.T) {
+	ix := fixtureIndexEditedFiles(t, map[string]string{
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n" +
+			stopTimeRow("T1", "08:00:00", "ST1", 1, "0") +
+			stopTimeRow("T1", "08:05:00", "ST2", 2, "900") +
+			stopTimeRow("T1", "08:10:00", "ST3", 3, "800"),
+	})
+	trip, ok := ix.Trip("T1")
+	require.True(t, ok)
+	require.Len(t, trip.StopTimes, 3)
+	for _, st := range trip.StopTimes {
+		assert.InDelta(t, trip.Shape.Project(st.Pos, nil).AlongShape, st.AlongShape, 1, st.StopID)
+	}
+	next, ok := NextStop(trip, 700)
+	require.True(t, ok)
+	assert.Equal(t, "ST3", next.StopID)
+}
+
+func TestIndexReplacesZeroLengthShape(t *testing.T) {
+	ix := fixtureIndexEdited(t, "shapes.txt",
+		"shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nS1,47.6,-122.33,1\nS1,47.6,-122.33,2\n")
+	trip, ok := ix.Trip("T1")
+	require.True(t, ok)
+	assert.True(t, trip.ShapeFromStops)
+	assert.InDelta(t, 1001, trip.Shape.Length, 5)
 }

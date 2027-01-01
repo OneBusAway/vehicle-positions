@@ -6,8 +6,10 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.onebusaway.vehicletracker.data.ActiveTrip
+import org.onebusaway.vehicletracker.data.AppLog
 import org.onebusaway.vehicletracker.data.FakeTripStateStore
 import org.onebusaway.vehicletracker.data.TrackingRepository
 import org.onebusaway.vehicletracker.data.TrackingState
@@ -73,5 +75,27 @@ class KeepMarksTest {
 
         assertEquals(listOf(DRIVEN, REACHED_LAST_STOP), written)
         assertEquals(setOf(REACHED_LAST_STOP), trips.marks(7L))
+    }
+
+    private fun unreadable(error: Exception) = object : TripStateStore by trips {
+        override suspend fun marks(tripDbId: Long): Set<TripMark> = throw error
+    }
+
+    @Test fun `a start reads the trip's marks, and carries on without them when they can't be read`() = runTest {
+        trips.addMark(7L, REACHED_LAST_STOP)
+        val logged = { AppLog.recent.snapshot().count { it.message.startsWith("Could not read the marks of trip 7") } }
+        val before = logged()
+
+        assertEquals(setOf(REACHED_LAST_STOP), marksOrNone(trips, 7L))
+        assertEquals("a read that works", before, logged())
+
+        assertEquals(emptySet<TripMark>(), marksOrNone(unreadable(IOException("disk error")), 7L))
+        assertEquals("one that fails", before + 1, logged())
+    }
+
+    @Test fun `only a file that can't be read is carried on without`() = runTest {
+        val result = runCatching { marksOrNone(unreadable(IllegalStateException("bug")), 7L) }
+
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
     }
 }

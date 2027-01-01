@@ -365,6 +365,52 @@ func TestMapPageLiveMode(t *testing.T) {
 	}
 }
 
+// TestMapPageVehicleLink: a link to one vehicle hands the map script its id
+// and what to call it: its label, or its id when it has none or it can't be
+// read, so a vehicle the server doesn't know doesn't take the map down.
+func TestMapPageVehicleLink(t *testing.T) {
+	roster := &fakeVehicleStore{vehicles: map[string]*store.VehicleResponse{
+		"bus-1": {ID: "bus-1", Label: `KCA "1" <A>`, Active: true},
+		"bus-2": {ID: "bus-2", Active: true},
+	}}
+	for _, tc := range []struct {
+		name, query string
+		vehicles    store.VehicleManager
+		want        string
+	}{
+		{"label", "?vehicle_id=bus-1", roster, `data-focus-vehicle="bus-1" data-focus-label="KCA &#34;1&#34; &lt;A&gt;"`},
+		{"no label", "?vehicle_id=bus-2", roster, `data-focus-vehicle="bus-2" data-focus-label="bus-2"`},
+		{"unknown vehicle", "?vehicle_id=bus-9", roster, `data-focus-vehicle="bus-9" data-focus-label="bus-9"`},
+		{"failed read", "?vehicle_id=bus-1", unreadableVehicles{roster}, `data-focus-vehicle="bus-1" data-focus-label="bus-1"`},
+		{"not an id", "?vehicle_id=bus%201", roster, ""},
+		{"no link", "", roster, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ui := newTestAdminUI(t)
+			ui.vehicles = tc.vehicles
+			mux := http.NewServeMux()
+			RegisterAdminUI(mux, ui)
+			req := httptest.NewRequest(http.MethodGet, "/admin/map"+tc.query, nil)
+			req.AddCookie(admintest.CookieFor(t, "admin"))
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code)
+			if tc.want == "" {
+				assert.NotContains(t, w.Body.String(), "data-focus-")
+				return
+			}
+			assert.Contains(t, w.Body.String(), tc.want)
+		})
+	}
+}
+
+// unreadableVehicles is a vehicle store whose reads of one vehicle fail.
+type unreadableVehicles struct{ store.VehicleManager }
+
+func (unreadableVehicles) GetVehicle(context.Context, string) (*store.VehicleResponse, error) {
+	return nil, errors.New("connection reset")
+}
+
 // TestMapPageTripIDRedirectsToTripPage: a trip's trail was once drawn on the
 // map with ?trip_id=N. It has its own page now, so an old link goes there.
 func TestMapPageTripIDRedirectsToTripPage(t *testing.T) {
@@ -1319,6 +1365,34 @@ func TestUserCreate(t *testing.T) {
 		assert.Contains(t, w.Body.String(), `value="newguy@test.com"`)
 	})
 
+	t.Run("name of only spaces 422s without creating", func(t *testing.T) {
+		ui := newTestAdminUI(t)
+		users := newFakeUserStore()
+		wireFakeUserStore(ui, users, newFakeAssignmentStore())
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		w := post(mux, "   ", "newguy@test.com", "longenoughpassword", "driver")
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		assert.Contains(t, w.Body.String(), "name is required")
+		assert.Empty(t, users.users)
+	})
+
+	t.Run("name is saved without the spaces around it", func(t *testing.T) {
+		ui := newTestAdminUI(t)
+		users := newFakeUserStore()
+		wireFakeUserStore(ui, users, newFakeAssignmentStore())
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		w := post(mux, "  New Guy ", "newguy@test.com", "longenoughpassword", "driver")
+		require.Equal(t, http.StatusSeeOther, w.Code)
+		require.Len(t, users.users, 1)
+		for _, u := range users.users {
+			assert.Equal(t, "New Guy", u.Name)
+		}
+	})
+
 	t.Run("bad role 422s", func(t *testing.T) {
 		ui := newTestAdminUI(t)
 		wireFakeUserStore(ui, newFakeUserStore(), newFakeAssignmentStore())
@@ -1447,6 +1521,35 @@ func TestUserUpdate(t *testing.T) {
 		assert.Equal(t, "new@test.com", users.users[1].Email)
 		assert.Equal(t, "admin", users.users[1].Role)
 		assert.Empty(t, users.passwordUpdates, "password must not be touched when the field is blank")
+	})
+
+	t.Run("name of only spaces 422s without updating", func(t *testing.T) {
+		ui := newTestAdminUI(t)
+		users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
+		wireFakeUserStore(ui, users, newFakeAssignmentStore())
+		wireFakeVehicleStore(ui, newFakeVehicleStore())
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		form := url.Values{"name": {"   "}, "email": {"old@test.com"}, "role": {"driver"}, "password": {""}}
+		w := postTo(mux, "/admin/users/1", form)
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		assert.Contains(t, w.Body.String(), "name is required")
+		assert.Equal(t, "Old Name", users.users[1].Name)
+	})
+
+	t.Run("name is saved without the spaces around it", func(t *testing.T) {
+		ui := newTestAdminUI(t)
+		users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
+		wireFakeUserStore(ui, users, newFakeAssignmentStore())
+		wireFakeVehicleStore(ui, newFakeVehicleStore())
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		form := url.Values{"name": {"  New Name "}, "email": {"old@test.com"}, "role": {"driver"}, "password": {""}}
+		w := postTo(mux, "/admin/users/1", form)
+		require.Equal(t, http.StatusSeeOther, w.Code)
+		assert.Equal(t, "New Name", users.users[1].Name)
 	})
 
 	t.Run("non-empty password also resets the password and revokes sessions", func(t *testing.T) {
@@ -1862,7 +1965,7 @@ func TestTripsPage_RejectsOverlongQuery(t *testing.T) {
 	w := requestAdminPage(t, mux, "/admin/trips?q="+strings.Repeat("a", httpx.MaxFieldLength+1))
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength))
+	assert.Contains(t, w.Body.String(), fmt.Sprintf("Search must be at most %d characters", httpx.MaxFieldLength))
 }
 
 // TestTripsPageInvalidPageDefaultsToOne verifies a missing or non-numeric
@@ -1955,29 +2058,6 @@ func TestTripsPageStoreErrorReturns500(t *testing.T) {
 	mux.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-// TestTripsPageVehicleSelectActiveOnly verifies the vehicle filter dropdown
-// is populated from active vehicles only.
-func TestTripsPageVehicleSelectActiveOnly(t *testing.T) {
-	ui := newTestAdminUI(t)
-	ui.trips = &apitest.FakeTripLister{}
-	wireFakeVehicleStore(ui, newFakeVehicleStore(
-		store.VehicleResponse{ID: "bus-1", Label: "Active Bus", Active: true},
-		store.VehicleResponse{ID: "bus-2", Label: "Retired Bus", Active: false},
-	))
-	mux := http.NewServeMux()
-	RegisterAdminUI(mux, ui)
-
-	req := httptest.NewRequest(http.MethodGet, "/admin/trips", nil)
-	req.AddCookie(admintest.CookieFor(t, "admin"))
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	body := w.Body.String()
-	assert.Contains(t, body, "Active Bus")
-	assert.NotContains(t, body, "Retired Bus")
 }
 
 // TestTripsPageEndTripButtonOnActiveRowsOnly verifies the End trip form is
@@ -2281,13 +2361,14 @@ func TestUsersPage_Page2KeepsFilter(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterAdminUI(mux, ui)
 
-	body := getAdminPage(t, mux, "/admin/users?q=driver&role=driver&active=1&page=2")
+	body := getAdminPage(t, mux, "/admin/users?q=driver&role=driver&active=1&seen=recent&page=2")
 
 	assert.Equal(t, "driver", store.gotFilter.Q, "q must survive to page 2")
 	assert.Equal(t, model.RoleDriver, store.gotFilter.Role, "role must survive to page 2")
 	assert.True(t, store.gotFilter.ActiveOnly, "active must survive to page 2")
+	assert.Equal(t, model.UserSeenRecent, store.gotFilter.Seen, "seen must survive to page 2")
 	assert.Equal(t, int32(adminPageOffset(2)), store.gotFilter.Offset, "only the offset should move")
-	assert.Contains(t, body, `href="/admin/users?active=1&amp;page=1&amp;q=driver&amp;role=driver"`,
+	assert.Contains(t, body, `href="/admin/users?active=1&amp;page=1&amp;q=driver&amp;role=driver&amp;seen=recent"`,
 		"the previous link must carry every filter back")
 }
 
@@ -2318,17 +2399,42 @@ func TestUsersPage_FilterFormPrefills(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterAdminUI(mux, ui)
 
-	body := getAdminPage(t, mux, "/admin/users?q=amina&role=admin")
+	body := getAdminPage(t, mux, "/admin/users?q=amina&role=admin&seen=never")
 
 	assert.Contains(t, body, `name="q" placeholder="Search name or email" value="amina"`)
-	assert.Contains(t, body, `<a href="/admin/users?page=1&amp;q=amina&amp;role=admin" aria-current="true">Admins</a>`,
+	assert.Contains(t, body, `<option value="never" selected>No sign-in recorded</option>`)
+	assert.Contains(t, body, `<a href="/admin/users?page=1&amp;q=amina&amp;role=admin&amp;seen=never" aria-current="true">Admins</a>`,
 		"the role control must show the active filter")
-	assert.Contains(t, body, `<a href="/admin/users?page=1&amp;q=amina">Everyone</a>`,
-		"another role keeps the search in progress")
+	assert.Contains(t, body, `<a href="/admin/users?page=1&amp;q=amina&amp;seen=never">Everyone</a>`,
+		"another role keeps the search and activity filter")
 	assert.Contains(t, body, `<input type="hidden" name="role" value="admin">`,
 		"a new search keeps the role")
-	assert.Contains(t, body, `href="/admin/users?active=1&amp;page=1&amp;q=amina&amp;role=admin"`,
+	assert.Contains(t, body, `href="/admin/users?active=1&amp;page=1&amp;q=amina&amp;role=admin&amp;seen=never"`,
 		"the hide-deactivated toggle must keep the search in progress")
+}
+
+// TestListPages_TrimTheSearch: a pasted search often carries a space at either
+// end, and the vehicle, user and trip lists search for what is between them.
+// The agency tag and the route id are typed too.
+func TestListPages_TrimTheSearch(t *testing.T) {
+	ui := newTestAdminUI(t)
+	vehicles := newFakeVehicleStore(seedVehicles(3)...)
+	wireFakeVehicleStore(ui, vehicles)
+	users := newFakeUserStore(seedUsers(3)...)
+	wireFakeUserStore(ui, users, newFakeAssignmentStore())
+	trips := &apitest.FakeTripLister{}
+	ui.trips = trips
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	getAdminPage(t, mux, "/admin/vehicles?q=+bus+10+&agency_tag=+nairobi+")
+	assert.Equal(t, "bus 10", vehicles.gotFilter.Q)
+	assert.Equal(t, "nairobi", vehicles.gotFilter.AgencyTag)
+	getAdminPage(t, mux, "/admin/users?q=+amina+")
+	assert.Equal(t, "amina", users.gotFilter.Q)
+	getAdminPage(t, mux, "/admin/trips?q=+t-41+&route_id=+R1+")
+	assert.Equal(t, "t-41", trips.Captured.Q)
+	assert.Equal(t, "R1", trips.Captured.RouteID)
 }
 
 // TestVehiclesPage_RejectsOverlongQuery verifies the page enforces the same
@@ -2343,7 +2449,7 @@ func TestVehiclesPage_RejectsOverlongQuery(t *testing.T) {
 	w := requestAdminPage(t, mux, "/admin/vehicles?q="+strings.Repeat("a", httpx.MaxFieldLength+1))
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength))
+	assert.Contains(t, w.Body.String(), fmt.Sprintf("Search must be at most %d characters", httpx.MaxFieldLength))
 }
 
 // TestUsersPage_RejectsInvalidFilters verifies the user list rejects a role
@@ -2361,10 +2467,11 @@ func TestUsersPage_RejectsInvalidFilters(t *testing.T) {
 		want  string
 	}{
 		{name: "unknown role", query: "?role=superuser", want: "role must be driver, admin or viewer"},
+		{name: "invalid activity", query: "?seen=all", want: "seen must be never, recent or older"},
 		{
 			name:  "q one past the maximum length",
 			query: "?q=" + strings.Repeat("a", httpx.MaxFieldLength+1),
-			want:  fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength),
+			want:  fmt.Sprintf("Search must be at most %d characters", httpx.MaxFieldLength),
 		},
 	}
 

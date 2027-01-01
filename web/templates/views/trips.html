@@ -12,14 +12,19 @@
     <div class="seg" role="group" aria-label="Status">{{range .Statuses}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}{{if .Count}} <span class="muted">{{.Count}}</span>{{end}}</a>{{end}}</div>
     <select class="select input-sm" name="vehicle_id" aria-label="Vehicle" style="width:auto;max-width:220px">
       <option value="">All vehicles</option>
-      {{range .Vehicles}}<option value="{{.ID}}"{{if eq .ID $.VehicleID}} selected{{end}}>{{if .Label}}{{.Label}}{{else}}{{.ID}}{{end}}</option>
+      {{range .Vehicles}}<option value="{{.ID}}"{{if eq .ID $.VehicleID}} selected{{end}}>{{if .Label}}{{.Label}}{{else}}{{.ID}}{{end}}{{if not .Active}} (deactivated){{end}}</option>
       {{end}}
     </select>
+    <input class="input input-sm" type="text" name="route_id" placeholder="Route ID" value="{{.RouteID}}" aria-label="Route ID"{{if eq .ErrorField "route_id"}} aria-invalid="true" aria-describedby="filter-error"{{end}} style="max-width:140px">
     <span style="flex:1"></span>
-    <input class="input input-sm" type="search" name="q" placeholder="Search driver, route, trip id" value="{{.Q}}" aria-label="Search trips" style="max-width:280px">
+    <input class="input input-sm" type="search" name="q" placeholder="Search driver, route, trip id" value="{{.Q}}" aria-label="Search trips"{{if eq .ErrorField "q"}} aria-invalid="true" aria-describedby="filter-error"{{end}} style="max-width:280px">
+    <label>From <input class="input input-sm" name="from" type="date" value="{{.From}}"{{if eq .ErrorField "from"}} aria-invalid="true" aria-describedby="filter-error"{{end}}></label>
+    <label>Through <input class="input input-sm" name="through" type="date" value="{{.Through}}"{{if eq .ErrorField "through"}} aria-invalid="true" aria-describedby="filter-error"{{end}}></label>
     <button class="btn btn-sm btn-tonal" type="submit">Apply</button>
   </form>
-  {{if .Trips}}
+  {{if .Error}}
+  {{template "filter-error" .Error}}
+  {{else if .Trips}}
   <div class="table-wrap">
     <table class="table cards">
       <thead><tr><th>Trip</th><th class="hide-phone">Vehicle</th><th class="hide-md">Driver</th><th>Route</th><th>Started</th><th class="hide-phone hide-md">Ended</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
@@ -43,7 +48,7 @@
     </table>
   </div>
   {{else if or .Filtered (gt .PageNum 1)}}
-  <div class="empty"><span class="step-icon">{{template "icon-lg" "route"}}</span><div class="empty-title">{{if .Q}}Nothing fits "{{.Q}}"{{else}}No trip matches{{end}}</div><p>Clear the search, or pick another vehicle or status.</p><a class="btn btn-tonal" href="/admin/trips">Clear the search</a></div>
+  <div class="empty"><span class="step-icon">{{template "icon-lg" "route"}}</span><div class="empty-title">{{if .Q}}Nothing fits "{{.Q}}"{{else}}No trip matches{{end}}</div><p>Clear the search, or change the vehicle, route, status or date range.</p><a class="btn btn-tonal" href="/admin/trips">Clear the search</a></div>
   {{else}}
   <div class="empty"><span class="step-icon">{{template "icon-lg" "route"}}</span><div class="empty-title">No trips yet</div><p>A trip starts when a driver picks a vehicle and a route in the app. It shows here from its first minute.</p></div>
   {{end}}

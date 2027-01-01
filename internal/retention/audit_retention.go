@@ -2,11 +2,6 @@ package retention
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"log/slog"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
@@ -30,21 +25,9 @@ const auditLogPruneInterval = time.Hour
 // rows outlive it by up to one pass.
 func StartAuditLogRetention(store audit.AuditLogPruneStore) *AuditLogPruner {
 	retention := config.EnvDurationOrDefault("AUDIT_LOG_RETENTION_PERIOD", 0)
-	if retention == 0 {
-		return nil
-	}
-	pruner, err := newAuditLogPruner(store, retention, auditLogPruneInterval)
-	if err != nil {
-		slog.Error("audit log retention disabled: invalid configuration", "error", err)
-		return nil
-	}
-	if auditLogPruneInterval > retention {
-		slog.Warn("audit log prune interval is longer than the retention period, so rows outlive it by up to one interval",
-			"interval", auditLogPruneInterval.String(), "retention", retention.String())
-	}
-	slog.Info("audit log retention enabled",
-		"retention", retention.String(), "interval", auditLogPruneInterval.String())
-	return pruner
+	return startSingleTableRetention("audit log", retention, auditLogPruneInterval, func(ret, interval time.Duration) (*AuditLogPruner, error) {
+		return newAuditLogPruner(store, ret, interval)
+	})
 }
 
 // AuditLogPruner periodically deletes the audit log's rows older than the
@@ -54,18 +37,8 @@ func StartAuditLogRetention(store audit.AuditLogPruneStore) *AuditLogPruner {
 // Stop aborts a delete already running on the database rather than only
 // stopping the next one.
 type AuditLogPruner struct {
-	store     audit.AuditLogPruneStore
-	retention time.Duration
-	interval  time.Duration
-
-	runsSuccess atomic.Uint64
-	runsError   atomic.Uint64
-	prunedRows  atomic.Uint64
-
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	once   sync.Once
+	pruneRunner
+	store audit.AuditLogPruneStore
 }
 
 // newAuditLogPruner starts the background pruning goroutine.
@@ -75,34 +48,16 @@ type AuditLogPruner struct {
 // interval would panic time.NewTicker, so both are rejected rather than
 // defaulted.
 func newAuditLogPruner(store audit.AuditLogPruneStore, retention, interval time.Duration) (*AuditLogPruner, error) {
-	switch {
-	case retention <= 0:
-		return nil, fmt.Errorf("audit log retention period must be positive, got %s", retention)
-	case interval <= 0:
-		return nil, fmt.Errorf("audit log prune interval must be positive, got %s", interval)
+	if err := validatePositiveRetentionAndInterval("audit log", retention, interval); err != nil {
+		return nil, err
 	}
 
-	// A background job outlives any single request, so it owns its context
-	// rather than borrowing a request's.
-	ctx, cancel := context.WithCancel(context.Background())
 	p := &AuditLogPruner{
-		store:     store,
-		retention: retention,
-		interval:  interval,
-		ctx:       ctx,
-		cancel:    cancel,
-		done:      make(chan struct{}),
+		pruneRunner: newPruneRunner(retention, interval),
+		store:       store,
 	}
-
-	go p.run()
+	p.start(p.prune)
 	return p, nil
-}
-
-// Stop cancels any prune already in flight and waits for the goroutine to exit.
-// Safe to call more than once.
-func (p *AuditLogPruner) Stop() {
-	p.once.Do(p.cancel)
-	<-p.done
 }
 
 // Stats returns execution runs and deleted row counts for Prometheus metrics.
@@ -110,27 +65,7 @@ func (p *AuditLogPruner) Stats() PrunerStats {
 	if p == nil {
 		return PrunerStats{}
 	}
-	return PrunerStats{
-		RunsSuccess: p.runsSuccess.Load(),
-		RunsError:   p.runsError.Load(),
-		PrunedRows:  p.prunedRows.Load(),
-	}
-}
-
-func (p *AuditLogPruner) run() {
-	defer close(p.done)
-
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ticker.C:
-			p.prune(p.ctx)
-		case <-p.ctx.Done():
-			return
-		}
-	}
+	return p.stats()
 }
 
 // prune deletes every row older than the retention period in one statement.
@@ -140,30 +75,5 @@ func (p *AuditLogPruner) run() {
 // account's password, so even the first pass after retention is turned on is a
 // short delete.
 func (p *AuditLogPruner) prune(ctx context.Context) {
-	start := time.Now()
-	cutoff := start.Add(-p.retention)
-
-	deleted, err := p.store.PruneAuditLog(ctx, cutoff)
-	if err != nil {
-		// A delete aborted by shutdown is expected, not a failure worth
-		// alarming on.
-		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return
-		}
-		p.runsError.Add(1)
-		slog.Error("audit log retention prune failed", "error", err, "cutoff", cutoff)
-		return
-	}
-
-	p.runsSuccess.Add(1)
-	p.prunedRows.Add(uint64(deleted))
-
-	if deleted > 0 {
-		slog.Info("pruned expired audit log rows",
-			"deleted", deleted,
-			"cutoff", cutoff,
-			"retention", p.retention.String(),
-			"duration_ms", float64(time.Since(start).Microseconds())/1000.0,
-		)
-	}
+	p.pruneSingleTable(ctx, "audit log retention prune failed", "pruned expired audit log rows", p.store.PruneAuditLog)
 }

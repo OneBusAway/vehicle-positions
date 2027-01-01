@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/arrivals"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -154,6 +155,11 @@ type RetentionStatsProvider interface {
 	RetentionStats() retention.RetentionStats
 }
 
+// ArrivalReloadStatsProvider supplies a snapshot of arrivals table reads.
+type ArrivalReloadStatsProvider interface {
+	ArrivalReloadStats() *arrivals.ReloadStats
+}
+
 // HandleMetrics serves the counts the Health page shows, the schedule the
 // Overview names and the open alerts, in the Prometheus text format. It is
 // written by hand: the format is a few lines of text, and the counts already
@@ -164,7 +170,7 @@ type RetentionStatsProvider interface {
 // commit. The GTFS source URL is left out, since an agency's feed URL can
 // carry its API key. Working out the alerts reads the active and recent trips,
 // the same two queries the Alerts page makes each time it reloads.
-func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *feedhealth.FeedHealth, poolStats DatabasePoolStatsProvider, retentionStats RetentionStatsProvider) http.HandlerFunc {
+func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *feedhealth.FeedHealth, poolStats DatabasePoolStatsProvider, retentionStats RetentionStatsProvider, arrivalStats ArrivalReloadStatsProvider) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var out bytes.Buffer
 		snap := health.Snapshot()
@@ -179,12 +185,12 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 				{metricLabel("outcome", "server_error"), p.Reports.ServerError},
 			}
 		}
-		fetches := func(p feedhealth.HealthPeriod) []metricSample {
+		fetches := func(f feedhealth.FeedOutcomes) []metricSample {
 			return []metricSample{
-				{metricLabel("outcome", "served"), p.Feed.Served},
-				{metricLabel("outcome", "refused"), p.Feed.Refused},
-				{metricLabel("outcome", "invalid"), p.Feed.Invalid},
-				{metricLabel("outcome", "server_error"), p.Feed.ServerError},
+				{metricLabel("outcome", "served"), f.Served},
+				{metricLabel("outcome", "refused"), f.Refused},
+				{metricLabel("outcome", "invalid"), f.Invalid},
+				{metricLabel("outcome", "server_error"), f.ServerError},
 			}
 		}
 		writeMetric(&out, "vehicle_positions_reports_total", "counter",
@@ -192,9 +198,19 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 		writeMetric(&out, "vehicle_positions_reports_last_hour", "gauge",
 			"Position reports from driver phones over the last hour, by outcome, as the Health page counts them.", reports(snap.LastHour)...)
 		writeMetric(&out, "vehicle_positions_feed_fetches_total", "counter",
-			"Fetches of the GTFS-RT feed since the server started, by outcome.", fetches(snap.Total)...)
+			"Fetches of the GTFS-RT feed since the server started, by outcome.", fetches(snap.Total.Feed)...)
 		writeMetric(&out, "vehicle_positions_feed_fetches_last_hour", "gauge",
-			"Fetches of the GTFS-RT feed over the last hour, by outcome, as the Health page counts them.", fetches(snap.LastHour)...)
+			"Fetches of the GTFS-RT feed over the last hour, by outcome, as the Health page counts them.", fetches(snap.LastHour.Feed)...)
+		var byFeed []metricSample
+		for _, total := range health.FeedTypeTotals() {
+			feedLabel := metricLabel("feed", total.Feed)
+			for _, sample := range fetches(total.Outcomes) {
+				sample.labels = feedLabel + "," + sample.labels
+				byFeed = append(byFeed, sample)
+			}
+		}
+		writeMetric(&out, "vehicle_positions_feed_fetches_by_type_total", "counter",
+			"Fetches of each GTFS-RT feed since the server started, by feed and outcome.", byFeed...)
 		writeMetric(&out, "vehicle_positions_vehicles_reporting", "gauge",
 			"Vehicles with a live report accepted in the last full minute, the Health page's Vehicles reporting tile.",
 			metricSample{value: uint64(feedhealth.NewHealthSummary(snap).Vehicles)})
@@ -235,10 +251,33 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 			stats := ix.Stats()
 			writeMetric(&out, "vehicle_positions_gtfs_loaded_timestamp_seconds", "gauge",
 				"When the GTFS schedule in use was downloaded, in Unix seconds.", metricSample{value: uint64(stats.LoadedAt.Unix())})
+			writeMetric(&out, "vehicle_positions_gtfs_checked_timestamp_seconds", "gauge",
+				"When the schedule in use was last loaded or confirmed unchanged, in Unix seconds.", metricSample{value: uint64(stats.CheckedAt.Unix())})
+			if end := ix.ScheduledServiceEnd(); end.Unix() > 0 {
+				writeMetric(&out, "vehicle_positions_gtfs_service_ends_timestamp_seconds", "gauge",
+					"When the last scheduled trip of the loaded feed finishes, in Unix seconds.", metricSample{value: uint64(end.Unix())})
+			}
 			writeMetric(&out, "vehicle_positions_gtfs_routes", "gauge",
 				"Routes in the GTFS schedule in use.", metricSample{value: uint64(stats.Routes)})
 			writeMetric(&out, "vehicle_positions_gtfs_trips", "gauge",
 				"Trips in the GTFS schedule in use.", metricSample{value: uint64(stats.Trips)})
+		}
+
+		if arrivalStats != nil {
+			if stats := arrivalStats.ArrivalReloadStats(); stats != nil {
+				writeMetric(&out, "vehicle_positions_arrival_table_reloads_total", "counter",
+					"Completed reads of the learned arrival travel times since startup, by outcome.",
+					metricSample{labels: metricLabel("outcome", "success"), value: stats.Success},
+					metricSample{labels: metricLabel("outcome", "error"), value: stats.Errors})
+				writeMetric(&out, "vehicle_positions_arrival_table_rows", "gauge",
+					"Learned stop-pair, day-type and hour rows used by arrival predictions.",
+					metricSample{value: uint64(stats.Rows)})
+				if !stats.LastSuccess.IsZero() {
+					writeMetric(&out, "vehicle_positions_arrival_table_last_success_timestamp_seconds", "gauge",
+						"When the learned arrival travel times were last read successfully, in Unix seconds.",
+						metricSample{value: uint64(stats.LastSuccess.Unix())})
+				}
+			}
 		}
 
 		listed := uint64(1)
@@ -283,6 +322,7 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 				{"audit", rs.AuditLog},
 				{"tokens", rs.RefreshToken},
 				{"webhooks", rs.AlertWebhook},
+				{"webhook_attempts", rs.AlertWebhookAttempt},
 			}
 			var runSamples []metricSample
 			var prunedSamples []metricSample

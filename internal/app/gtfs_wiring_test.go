@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -81,6 +82,83 @@ func TestNewGTFSRuntime_CachesTheFeedItLoads(t *testing.T) {
 	assert.Equal(t, want, cache.feed.Body)
 }
 
+func TestGTFSRuntime_RevalidatesUnchangedRemoteFeeds(t *testing.T) {
+	original, err := os.ReadFile("../rider/testdata/fixture.zip")
+	require.NoError(t, err)
+	updated := ridertest.FixtureZipEdited(t, func(name string, body []byte) []byte {
+		if name == "routes.txt" {
+			return []byte(strings.Replace(string(body), "Straight", "Updated Straight", 1))
+		}
+		return body
+	})
+	oldETag, newETag := `"feed-1"`, `"feed-2"`
+	oldModified := "Fri, 25 Dec 2026 12:00:00 GMT"
+	newModified := "Sat, 26 Dec 2026 12:00:00 GMT"
+	var requests atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch requests.Add(1) {
+		case 1:
+			w.Header().Set("ETag", oldETag)
+			w.Header().Set("Last-Modified", oldModified)
+			_, _ = w.Write(original)
+		case 2:
+			assert.Equal(t, oldETag, r.Header.Get("If-None-Match"))
+			assert.Equal(t, oldModified, r.Header.Get("If-Modified-Since"))
+			if r.Header.Get("If-None-Match") == oldETag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			_, _ = w.Write(original)
+		case 3:
+			w.Header().Set("ETag", `"broken"`)
+			_, _ = w.Write([]byte("an invalid schedule"))
+		case 4:
+			assert.Equal(t, oldETag, r.Header.Get("If-None-Match"), "failed import leaves the accepted feed's validator")
+			assert.Equal(t, oldModified, r.Header.Get("If-Modified-Since"))
+			w.Header().Set("ETag", newETag)
+			w.Header().Set("Last-Modified", newModified)
+			_, _ = w.Write(updated)
+		case 5:
+			assert.Equal(t, newETag, r.Header.Get("If-None-Match"))
+			assert.Equal(t, newModified, r.Header.Get("If-Modified-Since"))
+			w.WriteHeader(http.StatusNotModified)
+		}
+	}))
+	defer host.Close()
+
+	cache := &fakeGTFSCache{}
+	runtime, err := newGTFSRuntime(t.Context(), host.URL, time.Hour, defaultScheduleLate, cache)
+	require.NoError(t, err)
+	defer runtime.Stop()
+	initial := runtime.Index()
+	require.Equal(t, 1, cache.saves)
+
+	require.NoError(t, runtime.refresher.RefreshNow(t.Context()))
+	confirmed := runtime.Index()
+	assert.Same(t, ridertest.MustTrip(t, initial, "T1"), ridertest.MustTrip(t, confirmed, "T1"), "a 304 reuses the parsed timetable")
+	assert.Equal(t, 1, cache.saves, "the archive cache is untouched on 304")
+	assert.Equal(t, initial.Stats().LoadedAt, confirmed.Stats().LoadedAt)
+	assert.True(t, confirmed.Stats().CheckedAt.After(initial.Stats().CheckedAt), "a 304 advances the successful check timestamp")
+	assert.False(t, reporting.LoadOf(initial).Same(reporting.LoadOf(confirmed)), "the next report can pick up late location reports after a 304")
+
+	require.Error(t, runtime.refresher.RefreshNow(t.Context()))
+	assert.Same(t, confirmed, runtime.Index(), "a bad archive keeps the same index and check time")
+	assert.Equal(t, 1, cache.saves)
+
+	require.NoError(t, runtime.refresher.RefreshNow(t.Context()))
+	latest := runtime.Index()
+	require.NotSame(t, ridertest.MustTrip(t, initial, "T1"), ridertest.MustTrip(t, latest, "T1"), "new contents replace the schedule")
+	route, found := latest.Route("R1")
+	require.True(t, found)
+	assert.Equal(t, "Updated Straight", route.LongName)
+	assert.Equal(t, updated, cache.feed.Body)
+	assert.Equal(t, 2, cache.saves)
+
+	require.NoError(t, runtime.refresher.RefreshNow(t.Context()))
+	assert.Same(t, ridertest.MustTrip(t, latest, "T1"), ridertest.MustTrip(t, runtime.Index(), "T1"))
+	assert.Equal(t, 2, cache.saves)
+}
+
 // TestNewGTFSRuntime_StartsOnCacheWhenTheFeedIsDown is the outage the cache
 // exists for: the GTFS host fails at startup, and the server starts on the
 // last copy it loaded rather than exiting.
@@ -101,6 +179,10 @@ func TestNewGTFSRuntime_StartsOnCacheWhenTheFeedIsDown(t *testing.T) {
 	assert.Equal(t, 4, rt.Index().Stats().Trips)
 	assert.Equal(t, cachedAt, rt.Index().Stats().LoadedAt, "the index says how old the schedule is")
 	assert.Zero(t, cache.saves, "a failed download must not overwrite the cache")
+	status := rt.RefreshStatus()
+	assert.True(t, status.Failed)
+	assert.True(t, status.FromCache)
+	assert.True(t, status.CheckedAt.After(cachedAt))
 }
 
 // TestNewGTFSRuntime_LeavesTheCacheSoonAfterTheFeedIsBack: a server that
@@ -136,6 +218,10 @@ func TestNewGTFSRuntime_LeavesTheCacheSoonAfterTheFeedIsBack(t *testing.T) {
 	up.Store(true)
 	assert.Eventually(t, func() bool { return rt.Index().Stats().LoadedAt.After(cachedAt) },
 		time.Second, 5*time.Millisecond, "the live feed replaces the copy at the next try")
+
+	status := rt.RefreshStatus()
+	assert.False(t, status.Failed)
+	assert.False(t, status.FromCache)
 
 	// Loaded: the next try is an hour away, so the host is asked no more.
 	after := asked.Load()

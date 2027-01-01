@@ -2,6 +2,7 @@ package rider
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -148,6 +149,7 @@ func TestTrustedFeed_ErrorLeavesOutTheURL(t *testing.T) {
 	// be reassigned down's freed port.
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
+	connRefused := refusedErrno(t, down.Listener.Addr().String()).Error()
 	redirect := func(to string) string { return redirects.URL + "/?to=" + url.QueryEscape(to) }
 	f := NewTrustedFeed([]string{
 		down.URL + "/feed?api_key=secret",
@@ -161,11 +163,11 @@ func TestTrustedFeed_ErrorLeavesOutTheURL(t *testing.T) {
 
 	h := f.Health()
 	require.Len(t, h, 5)
-	assert.Contains(t, h[0].LastError, "connection refused", "what went wrong is kept")
+	assert.Contains(t, h[0].LastError, connRefused, "what went wrong is kept")
 	assert.Equal(t, "not a valid URL", h[1].LastError)
 	assert.Equal(t, "not a valid URL", h[2].LastError)
 	assert.Equal(t, "redirected to an address that is not a valid URL", h[3].LastError)
-	assert.Contains(t, h[4].LastError, "connection refused", "a redirect that parses says what went wrong there")
+	assert.Contains(t, h[4].LastError, connRefused, "a redirect that parses says what went wrong there")
 	for _, feed := range h {
 		assert.NotContains(t, feed.LastError, "secret")
 	}
@@ -175,7 +177,7 @@ func TestTrustedFeed_ErrorLeavesOutTheURL(t *testing.T) {
 // be too. What is logged still says which feed failed and why.
 func TestTrustedFeed_LogLeavesOutTheURL(t *testing.T) {
 	feeds := append(failingFeeds(t),
-		failingFeed{"no scheme", "secret:secret@feed.example/feed", "not a valid URL", "unsupported protocol scheme"})
+		failingFeed{name: "no scheme", address: "secret:secret@feed.example/feed", shown: "not a valid URL", reason: "unsupported protocol scheme"})
 	for _, feed := range feeds {
 		t.Run(feed.name, func(t *testing.T) {
 			logs := captureLogs(t)
@@ -407,4 +409,75 @@ func TestTrustedFeed_FutureDuplicateAcrossClocks(t *testing.T) {
 	assert.Empty(t, v.VehicleID)
 	assert.True(t, f.Covers(key, lookupAt))
 	assert.Equal(t, 2, f.Health()[0].Entities, "the duplicate does not add a vehicle")
+}
+
+func TestTrustedFeed_IgnoresUnusableGPSFixes(t *testing.T) {
+	now := time.Now()
+	body := feedBytes(t,
+		vpEntity("valid", "T1", "", 0, -78, now),
+		vpEntity("bad-lat", "T1", "", 91, -78, now),
+		vpEntity("bad-lon", "T2", "", 47, 181, now),
+		vpEntity("zero", "T2", "", 0, 0, now),
+		vpEntity("nan", "T2", "", math.NaN(), -78, now),
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), time.Minute)
+	f.Poll(t.Context())
+
+	v, ok := f.Lookup(TripKey{TripID: "T1"}, now)
+	assert.True(t, ok, "the valid vehicle is the only usable report")
+	assert.Equal(t, "veh-valid", v.VehicleID)
+	assert.False(t, f.Covers(TripKey{TripID: "T2"}, now), "invalid coordinates provide no coverage")
+}
+
+func TestTrustedFeedUsesCurrentTripAssignment(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	body := feedBytes(t,
+		onTrip("new", "bus", "T2", "20260902", now),
+		onTrip("old", "bus", "T1", "20260902", now.Add(-time.Minute)),
+		onTrip("future", "bus", "T3", "20260902", now.Add(10*time.Minute)),
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
+	f.Poll(context.Background())
+
+	assert.False(t, f.Covers(TripKey{"T1", "20260902"}, now))
+	vehicle, ok := f.Lookup(TripKey{"T2", "20260902"}, now)
+	require.True(t, ok)
+	assert.Equal(t, "bus", vehicle.VehicleID)
+	assert.False(t, f.Covers(TripKey{"T3", "20260902"}, now))
+	assert.Equal(t, 1, f.Health()[0].Entities)
+}
+
+func TestTrustedFeedKeepsSnapshotAfterDifferentialUpdate(t *testing.T) {
+	now := time.Now()
+	full := feedBytes(t, onTrip("1", "bus-1", "T1", "20260902", now))
+	partial, err := proto.Marshal(&gtfsrt.FeedMessage{Header: &gtfsrt.FeedHeader{
+		GtfsRealtimeVersion: proto.String("2.0"), Incrementality: gtfsrt.FeedHeader_DIFFERENTIAL.Enum(),
+	}})
+	require.NoError(t, err)
+	var polls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch polls.Add(1) {
+		case 1:
+			w.Header().Set("ETag", `"full"`)
+			_, _ = w.Write(full)
+		case 2:
+			w.Header().Set("ETag", `"diff"`)
+			_, _ = w.Write(partial)
+		default:
+			assert.Equal(t, `"full"`, r.Header.Get("If-None-Match"))
+			_, _ = w.Write(full)
+		}
+	}))
+	defer srv.Close()
+	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
+	f.Poll(context.Background())
+	f.Poll(context.Background())
+	assert.True(t, f.Covers(TripKey{"T1", "20260902"}, now))
+	assert.Contains(t, f.Health()[0].LastError, "DIFFERENTIAL")
+	f.Poll(context.Background())
+	assert.Empty(t, f.Health()[0].LastError)
 }

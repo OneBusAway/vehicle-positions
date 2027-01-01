@@ -45,6 +45,17 @@ class AppLanguagesTest {
         assertEquals("zh-Hans", shownLanguage(locales("zh-Hans-CN"), locales("en", "zh-Hans", "zh-Hant")).toLanguageTag())
     }
 
+    @Test fun `regional Chinese locale tags match the corresponding script without a script subtag`() {
+        val available = locales("en", "zh-Hans", "zh-Hant")
+        for (region in listOf("TW", "HK", "MO", "US")) {
+            assertEquals(region, "zh-Hant", shownLanguage(locales("zh-$region"), available).toLanguageTag())
+        }
+        for (tag in listOf("zh", "zh-CN", "zh-SG", "zh-Hans-TW")) {
+            assertEquals(tag, "zh-Hans", shownLanguage(locales(tag), available).toLanguageTag())
+        }
+        assertEquals("en", shownLanguage(locales("zh-TW"), locales("en", "zh-Hans")).toLanguageTag())
+    }
+
     // --- How the list names each language ---
 
     // Android names its Punjabi with the script, pa-Guru-IN, and shows the app's values-pa strings for it, as a folder

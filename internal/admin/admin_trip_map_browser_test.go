@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -15,8 +16,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
@@ -85,6 +89,10 @@ func (g *growingTrail) ListTripLocationPage(_ context.Context, _ int64, after *s
 		page.NextCursor = &store.TripLocationCursor{Timestamp: last.Timestamp, ReceivedAt: last.ReceivedAt, ID: last.ID}
 	}
 	return page, nil
+}
+
+func (g *growingTrail) ListTripLocationExport(_ context.Context, _, _, _ int64, _ int) ([]model.LocationPoint, error) {
+	return nil, nil
 }
 
 func (g *growingTrail) ListTripLocationTimestampCounts(_ context.Context, _ int64) ([]store.TripTimestampCount, error) {
@@ -223,6 +231,63 @@ func TestTripPageLoadsMoreThan10000Reports(t *testing.T) {
 	assert.Contains(t, meta, "report 10005 of 10005")
 }
 
+func TestTripPage_ShowsEachReportsGPSAccuracy(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	now := time.Now()
+	fine, coarse := 8.0, 65.0
+	received := now.Add(-time.Minute)
+	trail := &growingTrail{trip: model.TripSummary{ID: 1, VehicleID: "v-1", VehicleLabel: "KCA 001", DriverName: "Asha", RouteID: "46",
+		StartTime: now.Add(-2 * time.Minute), EndTime: &now, Status: "completed"}, points: []model.LocationPoint{
+		{ID: 1, Latitude: -1.2921, Longitude: 36.8219, Accuracy: &fine, Timestamp: received.Unix() - 20, ReceivedAt: received},
+		{ID: 2, Latitude: -1.2924, Longitude: 36.8220, Accuracy: &coarse, Timestamp: received.Unix() - 10, ReceivedAt: received},
+		{ID: 3, Latitude: -1.2925, Longitude: 36.8221, Timestamp: received.Unix(), ReceivedAt: received},
+	}}
+	ui := newTestAdminUI(t)
+	ui.tripTrails = trail
+	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
+	RegisterAdminUI(mux, ui)
+	mux.Handle("GET /api/v1/admin/trips/{id}/locations", api.HandleTripLocations(trail))
+	site := httptest.NewServer(mux)
+	t.Cleanup(site.Close)
+
+	b.Open(site, "/admin/trips/1", admintest.MapProbe)
+	b.Until("the reports are loaded", `document.getElementById("trip-slider").max === "2"`)
+	type accuracyCircle struct{ Radius, Lat, Lon float64 }
+	read := func(i int) (string, []accuracyCircle) {
+		t.Helper()
+		script := `(() => {
+			const slider = document.getElementById("trip-slider");
+			slider.value = ` + strconv.Itoa(i) + `;
+			slider.dispatchEvent(new Event("input"));
+			const circles = [];
+			maps[0].eachLayer(layer => {
+				if (layer instanceof L.Circle) {
+					const {lat, lng} = layer.getLatLng();
+					circles.push({Radius: layer.getRadius(), Lat: lat, Lon: lng});
+				}
+			});
+			return {Text: document.getElementById("trip-meta").textContent, Circles: circles};
+		})()`
+		var got struct {
+			Text    string
+			Circles []accuracyCircle
+		}
+		b.Eval(script, &got)
+		return got.Text, got.Circles
+	}
+
+	text, circles := read(0)
+	assert.Contains(t, text, "GPS accuracy ±8 m")
+	assert.Equal(t, []accuracyCircle{{Radius: 8, Lat: -1.2921, Lon: 36.8219}}, circles)
+	text, circles = read(1)
+	assert.Contains(t, text, "GPS accuracy ±65 m")
+	assert.Equal(t, []accuracyCircle{{Radius: 65, Lat: -1.2924, Lon: 36.8220}}, circles)
+	text, circles = read(2)
+	assert.Contains(t, text, "GPS accuracy unavailable")
+	assert.Empty(t, circles)
+}
+
 func TestTripPageRetriesIncompleteInitialHistory(t *testing.T) {
 	b := admintest.OpenBrowser(t)
 	end := time.Now()
@@ -261,6 +326,9 @@ func TestTripPageReconcilesHistoryWhenTripEnds(t *testing.T) {
 	}}
 	ui := newTestAdminUI(t)
 	ui.tripTrails = trail
+	ui.tripAlerts = &fakeTripAlerts{rows: []store.RaisedAlert{
+		{Kind: alerting.AlertOffRoute, RaisedAt: now.Add(-3 * time.Minute)},
+	}}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
 	RegisterAdminUI(mux, ui)
@@ -269,12 +337,14 @@ func TestTripPageReconcilesHistoryWhenTripEnds(t *testing.T) {
 	defer site.Close()
 
 	b.Open(site, "/admin/trips/1", admintest.MapProbe)
-	b.Until("both reports are initially present", `document.getElementById("trip-slider").max === "1"`)
+	b.Until("both reports are present while the trip is active", `document.getElementById("trip-slider").max === "1" && document.getElementById("trip-alerts").hidden`)
 	trail.endAt(time.Unix(keepTimestamp+30, 0))
 	b.Until("the ended trip is reconciled with its final eligible history", `(() => {
 		document.dispatchEvent(new Event("visibilitychange"));
 		return document.getElementById("trip-slider").max === "0" &&
-			document.getElementById("trip-meta").textContent.includes("report 1 of 1");
+			document.getElementById("trip-meta").textContent.includes("report 1 of 1") &&
+			!document.getElementById("trip-alerts").hidden &&
+			document.getElementById("trip-alerts").textContent.includes("Off route");
 	})()`)
 }
 
@@ -288,4 +358,39 @@ func trailJS(g *growingTrail) string {
 	}
 	raw, _ := json.Marshal(pairs)
 	return string(raw)
+}
+
+func TestTripPage_ReplayJumpsToPassedStop(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	reports, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	trip, points := fixtureTrip(t, ix, 1)
+	end := trip.StartTime.Add(15 * time.Minute)
+	trip.EndTime = &end
+
+	trail := &growingTrail{trip: trip, points: points}
+	ui := newTestAdminUI(t)
+	ui.reports = reports
+	ui.tripTrails = trail
+	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
+	RegisterAdminUI(mux, ui)
+	mux.Handle("GET /api/v1/admin/trips/{id}/locations", api.HandleTripLocations(trail))
+	site := httptest.NewServer(mux)
+	defer site.Close()
+
+	// The fixture passes Stop ST2 at 08:08:16. The nearest actual fix is 08:08:20.
+	fixTime := reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 8, 20)).Unix()
+	index := slices.IndexFunc(points, func(p model.LocationPoint) bool { return p.Timestamp == fixTime })
+	require.GreaterOrEqual(t, index, 0)
+	b.Open(site, "/admin/trips/1", admintest.MapProbe)
+	const button = `#trip-stops button[data-replay-stop='2']`
+	b.Until("the passed stop can be replayed", `document.querySelector(`+admintest.JSString(button)+`)?.disabled === false`)
+	b.Eval(`document.querySelector("button[data-speed='1']").click(); document.getElementById("trip-play").click()`, nil)
+	b.Until("playback is running", `document.querySelector("#trip-play span")?.textContent === "Pause"`)
+	b.Eval(`document.querySelector(`+admintest.JSString(button)+`).click()`, nil)
+	b.Until("the replay pauses on the nearest recorded fix",
+		`document.querySelector("#trip-play span")?.textContent === "Play" &&
+		document.getElementById("trip-time").textContent === "08:08:20" &&
+		document.getElementById("trip-slider").value === `+admintest.JSString(strconv.Itoa(index))+` &&
+		document.activeElement === document.getElementById("trip-slider")`)
 }

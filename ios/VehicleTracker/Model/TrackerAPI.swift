@@ -14,7 +14,7 @@ nonisolated protocol TrackerAPI: Sendable {
     /// Ends trip `id`, at `endedAt` for one ended on this phone alone, or now.
     func endTrip(id: Int64, endedAt: Date?) async throws
     func postLocation(_ report: LocationReport) async throws
-    func postLocationHistory(_ request: LocationHistoryRequest) async throws
+    func postLocationHistory(_ request: LocationHistoryRequest) async throws -> HistoryUploaded
     func agency() async throws -> AgencyInfo
     func changePassword(current: String, new: String) async throws
 }

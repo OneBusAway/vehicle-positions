@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -17,6 +18,12 @@ import (
 // handlers, as a driver app does between two runs of a block.
 func startNextTrip(t *testing.T, tracker *tracking.Tracker, tripID string) {
 	t.Helper()
+	// End/start the trip strictly before ReportOn's time.Now() authorization
+	// timestamp so coarse system clocks cannot tie removedAt with authorizedAt.
+	removed := time.Now().Add(-time.Second)
+	tracker.SetClock(func() time.Time { return removed })
+	defer tracker.SetClock(time.Now)
+
 	end := HandleEndTrip(&mockTripEnder{vehicleID: "bus-1"}, tracker)
 	require.Equal(t, http.StatusOK, tripRequest(t, end, "42", EndTripRequest{TripID: 1}).Code)
 	require.Empty(t, tracker.ActiveVehicles(), "ending the trip takes the vehicle out of the feed")

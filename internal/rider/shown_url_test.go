@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // captureLogs points the default logger at a buffer for the rest of the test.
@@ -29,8 +32,12 @@ func withCredentials(address string) string {
 }
 
 // failingFeed is a feed that can't be fetched: its address, credentials and
-// all, the address as it is shown, and what went wrong.
-type failingFeed struct{ name, address, shown, reason string }
+// all, the address as it is shown, what went wrong, and optionally a sentinel
+// error expected to unwrap from err.
+type failingFeed struct {
+	name, address, shown, reason string
+	errIs                        error
+}
 
 // failingFeeds is every way a fetch fails that can repeat the feed's address or
 // one it redirects to.
@@ -69,22 +76,41 @@ func failingFeeds(t *testing.T) []failingFeed {
 	redirect("/to-down", withCredentials(down.URL+"/feed"))
 
 	const invalid = "not a valid URL"
+	refused := refusedErrno(t, down.Listener.Addr().String())
+	connRefused := refused.Error()
 	at := func(path, reason string) failingFeed {
-		return failingFeed{path[1:], withCredentials(srv.URL + path), srv.URL + path, reason}
+		return failingFeed{name: path[1:], address: withCredentials(srv.URL + path), shown: srv.URL + path, reason: reason}
 	}
+	toDown := at("/to-down", connRefused)
+	toDown.errIs = refused
 	return []failingFeed{
-		{"down", withCredentials(down.URL + "/feed"), down.URL + "/feed", "connection refused"},
+		{name: "down", address: withCredentials(down.URL + "/feed"), shown: down.URL + "/feed", reason: connRefused, errIs: refused},
 		at("/missing", "status 404"),
 		at("/cut", "unexpected EOF"),
 		at("/echo", "malformed HTTP status code"),
-		at("/to-down", "connection refused"),
+		toDown,
 		at("/to-ftp", "unsupported protocol scheme"),
 		at("/to-no-escape", "redirected to an address that is not a valid URL"),
 		at("/to-bad-port", "redirected to an address that is not a valid URL"),
-		{"no escape", "https://feed.example/%zz?api_key=secret", invalid, invalid},
+		{name: "no escape", address: "https://feed.example/%zz?api_key=secret", shown: invalid, reason: invalid},
 		// The password's slash ends the host, so it parses as a bad port.
-		{"bad port", "https://agency:secret/word@feed.example/feed", invalid, invalid},
+		{name: "bad port", address: "https://agency:secret/word@feed.example/feed", shown: invalid, reason: invalid},
 	}
+}
+
+// refusedErrno returns the kernel errno produced by dialing a closed local
+// listener so connection-refused assertions work on both Unix (ECONNREFUSED)
+// and Windows (Winsock WSAECONNREFUSED, which does not unwrap to ECONNREFUSED).
+func refusedErrno(t *testing.T, addr string) syscall.Errno {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatalf("expected connection to closed server %s to fail", addr)
+	}
+	var errno syscall.Errno
+	require.ErrorAs(t, err, &errno)
+	return errno
 }
 
 func TestShownFeedURL(t *testing.T) {

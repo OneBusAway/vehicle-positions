@@ -78,11 +78,19 @@ class RunStartRefusedTest {
     }
 
     @Test fun `a start Android refuses waits on Starting and reports once the step is back on screen`() = runTest(dispatcher) {
+        checkRefusedStart(IllegalStateException("startForegroundService() not allowed"))
+    }
+
+    @Test fun `a location permission refusal also leaves a started trip waiting to report`() = runTest(dispatcher) {
+        checkRefusedStart(SecurityException("Starting FGS with type location requires permissions"))
+    }
+
+    private fun checkRefusedStart(refusal: RuntimeException) {
         val provider = TrackerApiProvider { ApiFactory { "jwt" }.create(server.url("/").toString()) }
         val clock = { OffsetDateTime.parse("2026-09-22T07:58:00-07:00").toEpochSecond() }
         val sessionStore = FakeSessionStore()
         val trips = FakeTripStateStore()
-        val services = FakeServiceController().apply { startFailure = IllegalStateException("startForegroundService() not allowed") }
+        val services = FakeServiceController().apply { startFailure = refusal }
         val vm = RunsViewModel(
             SavedStateHandle(mapOf("vehicleId" to "bus-1", "routeId" to "R1")),
             CatalogRepository(provider),

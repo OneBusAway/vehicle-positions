@@ -2,6 +2,8 @@ package arrivals
 
 import (
 	"iter"
+	"math"
+	"slices"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -13,6 +15,10 @@ type Run struct {
 	Trip *rider.TripInfo
 	// DayStart is when the run's service day began.
 	DayStart time.Time
+	// TimetableOrigin shifts the template clock to an exact frequency run.
+	// A zero value uses DayStart for regular trips and skips scoring for
+	// frequency trips whose run has no known timetable.
+	TimetableOrigin time.Time
 	// Reached is when the vehicle reached each of the trip's stops, and for
 	// the first stop left it, as Reached works it out of a trail. A stop's
 	// time is zero when it is not known.
@@ -76,41 +82,68 @@ func (s *Scores) add(timetable, delay, learned time.Duration) {
 // each stop a run reached, what would have been predicted for every stop
 // still ahead of it against when the vehicle got there. A run is predicted
 // with what the runs of the days before its own taught, so a day's runs teach
-// only once the day is over, and then teaches in its turn.
+// only once the day is over and their final observations are available.
 //
 // runs must come a service day at a time, the earliest day first. Runs of a
 // day before scoreFrom teach and are not scored. tz is the agency's clock.
 //
 // A prediction is made at a stop, where the delay is measured as tracking
 // measures it there, and not between stops: the part of a stretch still ahead
-// of a vehicle on it is not replayed. A trip in frequencies.txt teaches and
-// is not scored, having no timetable to predict against.
+// of a vehicle on it is not replayed. A headway run teaches. An exact frequency
+// run is also scored when its timetable origin is known.
 func Replay(runs iter.Seq[Run], tz *time.Location, scoreFrom time.Time) Report {
 	table := NewTable(nil)
 	var report Report
 	var first, day time.Time
-	var taught []Stretch
+	type completedRun struct {
+		lastObservation time.Time
+		stretches       []Stretch
+	}
+	var pending []completedRun
 	for run := range runs {
 		if !run.DayStart.Equal(day) {
-			for _, st := range taught {
-				table.learn(st)
+			// After the learning count caps, the most recent observations
+			// carry more weight. Fold runs in the order they completed.
+			slices.SortStableFunc(pending, func(a, b completedRun) int {
+				return a.lastObservation.Compare(b.lastObservation)
+			})
+			later := pending[:0]
+			for _, past := range pending {
+				if past.lastObservation.After(run.DayStart) {
+					later = append(later, past)
+					continue
+				}
+				for _, st := range past.stretches {
+					table.learn(st)
+				}
 			}
-			taught, day = taught[:0], run.DayStart
+			clear(pending[len(later):])
+			pending, day = later, run.DayStart
 		}
 		if first.IsZero() {
 			first = day
 		}
 		report.Runs++
-		if !day.Before(scoreFrom) && !run.Trip.InFrequencies() {
+		origin := run.TimetableOrigin
+		if origin.IsZero() && !run.Trip.InFrequencies() {
+			origin = day
+		}
+		if !day.Before(scoreFrom) && !origin.IsZero() {
 			week := daysBetween(first, day, tz) / 7
 			for len(report.ByWeek) <= week {
 				report.ByWeek = append(report.ByWeek, Scores{})
 			}
-			report.score(table, run, tz, &report.ByWeek[week])
+			report.score(table, run, origin, tz, &report.ByWeek[week])
 		}
 		stretches := stretchesBetween(run.Trip, run.Reached, tz)
 		report.Stretches += len(stretches)
-		taught = append(taught, stretches...)
+		if len(stretches) > 0 {
+			var last time.Time
+			for _, at := range run.Reached {
+				last = laterOf(last, at)
+			}
+			pending = append(pending, completedRun{last, stretches})
+		}
 	}
 	return report
 }
@@ -130,26 +163,26 @@ func daysBetween(a, b time.Time, tz *time.Location) int {
 
 // score adds what table predicts from each stop run reached, for every stop
 // after it that the run also reached.
-func (r *Report) score(table *Table, run Run, tz *time.Location, week *Scores) {
+func (r *Report) score(table *Table, run Run, origin time.Time, tz *time.Location, week *Scores) {
 	stops := run.Trip.StopTimes
 	for i, now := range run.Reached {
 		if now.IsZero() || !timed(run.Trip, i) {
 			continue
 		}
 		// Leaving the first stop, the vehicle is as late as it left.
-		delay := now.Sub(run.DayStart.Add(stops[0].Departure))
+		delay := now.Sub(origin.Add(stops[0].Departure))
 		if i > 0 {
-			delay = tracking.DeviationAtStop(stops[i], run.DayStart, now)
+			delay = tracking.DeviationAtStop(stops[i], origin, now)
 		}
 		if delay.Abs() > tracking.MaxScheduleDeviation {
 			continue
 		}
-		for _, a := range predictFrom(table, run.Trip, run.DayStart, tz, i, 0, now, delay) {
+		for _, a := range predictFrom(table, run.Trip, origin, tz, i, 0, now, delay) {
 			if a.Stop == i || run.Reached[a.Stop].IsZero() {
 				continue
 			}
 			got := run.Reached[a.Stop]
-			scheduled := run.DayStart.Add(stops[a.Stop].Arrival)
+			scheduled := origin.Add(stops[a.Stop].Arrival)
 			misses := [3]time.Duration{got.Sub(scheduled).Abs(), got.Sub(scheduled.Add(delay.Round(time.Second))).Abs(), got.Sub(a.At).Abs()}
 
 			band := 0
@@ -184,14 +217,14 @@ const (
 
 // Tally is how far a set of predictions missed by.
 type Tally struct {
-	count int
-	sum   time.Duration
-	bins  [tallyBins + 1]int32
+	count      int
+	sumSeconds float64
+	bins       [tallyBins + 1]int
 }
 
 func (t *Tally) add(miss time.Duration) {
 	t.count++
-	t.sum += miss
+	t.sumSeconds += miss.Seconds()
 	t.bins[min(int(miss/tallyStep), tallyBins)]++
 }
 
@@ -203,14 +236,14 @@ func (t *Tally) Mean() time.Duration {
 	if t.count == 0 {
 		return 0
 	}
-	return t.sum / time.Duration(t.count)
+	return time.Duration(t.sumSeconds / float64(t.count) * float64(time.Second))
 }
 
 // Within is the miss that share of the predictions, from 0 to 1, were under:
 // Within(0.9) is the 90th percentile. It is to five seconds, an hour for any
 // miss longer than that, and 0 with nothing scored.
 func (t *Tally) Within(share float64) time.Duration {
-	need := int(share * float64(t.count))
+	need := int(math.Ceil(share * float64(t.count)))
 	seen := 0
 	for i, n := range t.bins {
 		seen += int(n)

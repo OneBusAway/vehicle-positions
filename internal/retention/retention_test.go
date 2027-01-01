@@ -104,16 +104,10 @@ func (f *fakeLocationPruneStore) firstCall(t *testing.T) pruneCall {
 // passes underneath the assertions. done starts closed because there is no
 // goroutine for Stop to wait on.
 func newUnstartedPruner(store store.LocationPruneStore, retention time.Duration, batchSize int32) *LocationPruner {
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	close(done)
 	return &LocationPruner{
-		store:     store,
-		retention: retention,
-		batchSize: batchSize,
-		ctx:       ctx,
-		cancel:    cancel,
-		done:      done,
+		pruneRunner: newUnstartedRunner(retention, 0),
+		store:       store,
+		batchSize:   batchSize,
 	}
 }
 

@@ -158,17 +158,24 @@ func (h *FeedHealth) saveClosedHours(ctx context.Context) {
 	}
 }
 
-// saveHourInProgress saves the hour in progress as it stands, for a server
-// started later in the hour to carry on from. Only a stopping server calls it.
-func (h *FeedHealth) saveHourInProgress(ctx context.Context) {
+// saveHourInProgress saves the live hour so it can be restored after a restart.
+// On periodic saves, previous remembers the last successful checkpoint to
+// avoid rewriting an unchanged or empty row. Shutdown flushes without it.
+func (h *FeedHealth) saveHourInProgress(ctx context.Context, previous *HealthHour) {
+	h.saving.Lock()
+	defer h.saving.Unlock()
 	h.mu.Lock()
-	t, store := h.hour, h.store
+	row, store := h.hour.row(), h.store
 	h.mu.Unlock()
-	if store == nil {
+	if store == nil || (previous != nil && (row == *previous || row == (HealthHour{Hour: row.Hour}))) {
 		return
 	}
-	if err := store.SaveFeedHealthHour(ctx, t.row()); err != nil {
-		slog.Error("feed health hour in progress not saved at shutdown", "error", err, "hour", hourStart(t.hour))
+	if err := store.SaveFeedHealthHour(ctx, row); err != nil {
+		slog.Error("feed health hour in progress not saved", "error", err, "hour", row.Hour)
+		return
+	}
+	if previous != nil {
+		*previous = row
 	}
 }
 
@@ -235,8 +242,8 @@ func ParseHealthDays(r *http.Request) (days int, ok bool) {
 	return 0, false
 }
 
-// HealthHourWriter saves each hour of h as it closes, checking every interval,
-// and the hour in progress when it stops.
+// HealthHourWriter saves closed hours and checkpoints the hour in progress
+// every interval. It flushes any remaining counts when it stops.
 type HealthHourWriter struct {
 	health   *FeedHealth
 	interval time.Duration
@@ -248,7 +255,7 @@ type HealthHourWriter struct {
 }
 
 // StartHealthHours has h keep its hours in store: it carries on the hour in
-// progress from store, then starts saving each hour as it closes.
+// progress from store, then starts saving closed and in-progress counts.
 func StartHealthHours(ctx context.Context, h *FeedHealth, store HealthHourStore, interval time.Duration) *HealthHourWriter {
 	if err := h.restoreHours(ctx, store); err != nil {
 		slog.Warn("feed health hour in progress not carried on", "error", err)
@@ -263,10 +270,12 @@ func StartHealthHours(ctx context.Context, h *FeedHealth, store HealthHourStore,
 func (w *HealthHourWriter) run() {
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
+	var previous HealthHour
 	for {
 		select {
 		case <-ticker.C:
 			w.health.saveClosedHours(w.ctx)
+			w.health.saveHourInProgress(w.ctx, &previous)
 		case <-w.ctx.Done():
 			return
 		}
@@ -283,6 +292,6 @@ func (w *HealthHourWriter) Stop() {
 		ctx, cancel := context.WithTimeout(context.Background(), healthHourSaveTimeout)
 		defer cancel()
 		w.health.saveClosedHours(ctx)
-		w.health.saveHourInProgress(ctx)
+		w.health.saveHourInProgress(ctx, nil)
 	})
 }

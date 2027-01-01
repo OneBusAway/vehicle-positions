@@ -82,7 +82,7 @@ Rider mode, when on, verifies riders against the same schedule.
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
 | `GTFS_STATIC_URL` | — | **Required** | GTFS static zip — an `http(s)://` URL or a local file path. The server **refuses to start** when it is unset, empty or only whitespace; that check runs before the database is opened, so it fails immediately. A feed that is set but cannot be downloaded or parsed at startup also **refuses to start**, after migrations have run, unless the database holds a copy of that same feed from an earlier start: the server then starts on the copy and logs a WARN. |
-| `GTFS_STATIC_REFRESH` | `24h` | Optional | How often to re-download the zip and rebuild the index. A failed refresh keeps the previous index and logs. After a start on the saved copy, the zip is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; zero, negative or unparseable warns and defaults. |
+| `GTFS_STATIC_REFRESH` | `24h` | Optional | How often to check for a new schedule. An unchanged HTTP response keeps the loaded schedule. A failed refresh keeps the previous index and logs. After a start on the saved copy, the zip is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; zero, negative or unparseable warns and defaults. |
 
 ## Driver app map
 
@@ -166,11 +166,16 @@ instead of keeping the **Alerts** page open.
 |---|---|---|---|
 | `ALERT_WEBHOOK_URL` | unset | Optional | Where to post: a Slack or Google Chat incoming webhook URL, a Microsoft Teams Workflows webhook URL, or your own endpoint. Unset, empty or only whitespace leaves the webhook off. Anything but an `http` or `https` URL with a host **refuses to start**. A chat service's webhook URL works as its password, so the server logs only its host. |
 | `ALERT_WEBHOOK_SECRET` | unset | Optional | Signs each post, for an endpoint of your own to check (see below). Unset sends posts unsigned. Never logged. |
+| `ALERT_WEBHOOK_KINDS` | all kinds | Optional | Comma-separated list chosen from `quiet`, `not_moving`, `off_route`, `not_started`, and `bunched`. Surrounding spaces are ignored. An unknown or empty name **refuses to start** when the webhook is enabled. Leave the list unset or blank to post every kind. |
 | `PUBLIC_URL` | unset | Optional | The address dispatchers open the admin site at, such as `https://tracker.example.org`. With it set, each alert post links to the trip's page, `/admin/trips/{id}` under this address. Anything but an `http` or `https` URL with a host and no username, password, query or fragment **refuses to start**, whether or not the webhook is on. |
 
+The kind list limits which new alerts the webhook posts. Every kind still appears
+on the **Alerts** page and in alert history. Existing delivery, retry, and clear
+handling continue for alerts queued before a configuration change.
+
 The server works the alerts out every 30 seconds, as often as the **Alerts**
-page reloads, and posts one JSON body for each alert raised and each cleared
-since the last time. An alert that stays is not posted again, and one that
+page reloads, and posts one JSON body for each eligible alert raised and each
+cleared since the last time. An alert that stays is not posted again, and one that
 comes and goes between two checks is not posted at all. Each body is the one
 alert:
 
@@ -191,28 +196,40 @@ Google Chat refuses any other field, so to a
 through a Workflows flow, which has to be set to post the body's `text`. No
 post names the driver or carries a position.
 
+An admin can also press **Send test post** on the **Alerts** page to send a
+single verification post outside the outbox. It carries `id` (a fresh UUID),
+`event: "test"`, and `text: "Test post from the vehicle tracker"` (or only
+`text` for `chat.googleapis.com`), and is signed like any other post when
+`ALERT_WEBHOOK_SECRET` is set. Consumers that filter on `event` should tolerate
+`"test"`.
+
 With `ALERT_WEBHOOK_SECRET` set, each post carries `X-Alert-Timestamp`, the
 Unix time in seconds, and `X-Alert-Signature`, `sha256=` followed by the hex
 HMAC-SHA256, keyed with the secret, of the timestamp, a `.` and the raw body.
 Check it with a constant-time comparison, and refuse a timestamp more than a
 few minutes old so a captured post cannot be replayed.
 
-Each attempt times out after 5 seconds. One that cannot connect, times out, or
-is answered `5xx` or `429` is tried again after 1, 2 and 4 seconds; any other
-answer is final, and a redirect is not followed. For `429` and `503`, a valid
-`Retry-After` header schedules the next attempt no earlier than the requested
-time (capped at 24 hours) in the durable outbox, so another alert can be sent
-while this one waits. Missing or invalid headers use the normal backoff. Posts
-go out one at a time, in order, without holding up the alerts or any request. Deliveries are
-persisted in the PostgreSQL `alert_webhook_outbox` table and claimed by the
-sender. A post that still fails after all retries is marked `failed` and
-logs one `ERROR` per alert, naming the alert, the host and the status code or
-why there was no answer; never the rest of the URL or what the receiver sent
-back. An admin can send failed posts again with **Retry** or **Retry all** on
-the **Alerts** page. A retried post keeps its `id` and gets a fresh set of
+Each attempt times out after 5 seconds. On a durable post's first claim, one
+that cannot connect, times out, or is answered `5xx` or `429` is tried again
+inline after 1, 2 and 4 seconds (up to 4 attempts); any other answer is final,
+and a redirect is not followed. If that inline burst still ends in a retryable
+failure, the post is scheduled back in the durable outbox for single-attempt
+rounds after 30s, 1m, 2m, 5m, 15m and 30m, up to 10 total attempts, leaving
+the sender free to deliver other alerts while it waits. For `429` and `503`, a
+valid `Retry-After` header (capped at 24 hours) takes precedence when it is
+longer than the normal backoff or scheduled delay; missing or invalid headers
+use the normal schedule. Posts go out one at a time, in order, without holding
+up the alerts or any request. Deliveries are persisted in the PostgreSQL
+`alert_webhook_outbox` table and claimed by the sender. A post that still
+fails after all 10 attempts (or gets a non-retryable response) is marked
+`failed` and logs one `ERROR` per alert, naming the alert, the host and the
+status code or why there was no answer; never the rest of the URL or what the
+receiver sent back. An admin can send failed posts again with **Retry** or
+**Retry all** on the **Alerts** page. A retried post keeps its `id` and gets a fresh set of
 attempts. **Retry** refuses a post, and **Retry all** skips it, when there is a
 newer one for the same alert. This keeps a late `raised` from following its
 `cleared`. The buttons also leave a `raised` post alone once its alert is over.
+**Retry all** is hidden when it would send nothing.
 Both refuse when `ALERT_WEBHOOK_URL` is not set.
 A bad setting is refused by name, without its value. When the server
 shuts down, queued posts are drained gracefully before the database pool closes.
@@ -226,6 +243,13 @@ already-active alerts as `raised`, while alerts that cleared during downtime
 emit a single `cleared` event once the settle window ends. Delivered and failed
 outbox records are retained for auditing and automatically pruned when
 `ALERT_WEBHOOK_RETENTION_PERIOD` (or `LOCATION_RETENTION_PERIOD`) is set.
+Individual durable delivery attempts (not **Send test post** or memory-only
+events) are recorded best-effort in `alert_webhook_attempts` with a bounded
+per-round metadata budget; recording errors, budget exhaustion, or process
+crashes can leave gaps or `in_progress` rows without fabricated outcomes.
+`alert_webhook_outbox` remains the authoritative delivery and retry state, while
+attempt history reflects observed HTTP outcomes and confirmed retry decisions;
+retained history is not proof of lifetime completeness.
 
 ## Service reports
 
@@ -264,7 +288,7 @@ was before this setting existed.
 
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
-| `ARRIVAL_PREDICTIONS_ENABLED` | `false` | Optional | Learn stop-to-stop travel times from ended driver trips, and publish a predicted arrival for each stop ahead of each vehicle in the Trip Updates feed. When off, no trip is read, nothing is kept and the feed carries one `stop_time_update` per vehicle. Measure it on your own trips before turning it on: see [arrival-predictions.md](arrival-predictions.md). Unparseable: warn and default. |
+| `ARRIVAL_PREDICTIONS_ENABLED` | `false` | Optional | Learn stop-to-stop travel times from ended driver trips, and publish a predicted arrival for each stop ahead of each vehicle in the Trip Updates feed. When off, no trip is read, nothing is kept and the feed carries one `stop_time_update` per reported trip instance. Measure it on your own trips before turning it on: see [arrival-predictions.md](arrival-predictions.md). Unparseable: warn and default. |
 
 ## Security and proxying
 
@@ -322,6 +346,7 @@ again through the API.
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
 | `ALERT_WEBHOOK_RETENTION_PERIOD` | `0` (or `LOCATION_RETENTION_PERIOD`) | Optional | How long to keep delivered and failed rows in `alert_webhook_outbox`. Raised rows for alerts that are still open are kept to preserve restart reconciliation. **`0` means keep forever**, not "keep nothing". If unset, defaults to `LOCATION_RETENTION_PERIOD` when configured. A positive duration deletes older rows every hour, the first time an hour after startup. An unparseable value logs a warning and turns pruning off; it does not fall back to `LOCATION_RETENTION_PERIOD`. A negative duration logs an `ERROR` and keeps everything; the server still starts. |
+| `ALERT_WEBHOOK_ATTEMPT_RETENTION_PERIOD` | `0` | Optional | How long to keep rows in `alert_webhook_attempts`, measured from each attempt's `started_at`. **`0` (or unset) keeps attempt rows independently of `LOCATION_RETENTION_PERIOD` and `ALERT_WEBHOOK_RETENTION_PERIOD`**, never inheriting either setting. A positive duration sweeps every hour, the first time an hour after startup (interval not configurable), deleting rows with `started_at` older than the cutoff (including old incomplete `in_progress` attempts without inventing a completion outcome) and atomically stamping `attempts_pruned_at` on affected surviving `alert_webhook_outbox` rows. Unparseable or negative values log a warning or `ERROR` and disable pruning while letting the server start. Note: `attempts_pruned_at` only records that pruning removed rows for that parent; it does not prove complete history capture, and empty history or a `NULL` marker does not prove no previous attempts occurred. Disabling this pruner also does not prevent attempt rows from being deleted via `ON DELETE CASCADE` when their parent outbox row is pruned. |
 
 ## Rider mode
 
@@ -334,7 +359,7 @@ verified against the schedule configured under [GTFS schedule](#gtfs-schedule).
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
 | `RIDER_MODE_ENABLED` | `false` | Optional | Register the rider routes, start the engine, and merge rider positions into the feed. When off, rider routes are not registered at all. Unparseable: warn and default. |
-| `TRUSTED_GTFS_RT_URLS` | empty | Optional | Comma-separated external GTFS-RT VehiclePositions feeds used to corroborate rider reports. Surrounding spaces and empty entries are dropped, so a trailing comma is not a feed. URLs are not validated at startup: an unreachable one fails per poll, is recorded in the feed health, and leaves that feed's last-known entities in place. The server's own driver-reported positions are always trusted; with no external feed, a trip no driver reports has corroboration `unavailable`. A trip with two or more vehicles on it at once, in a feed or among this server's drivers, as on a route run by headway, also has corroboration `unavailable`: it isn't known which vehicle the rider is on, so the rider is checked against none. The trip still counts as covered, so no rider estimate is published for it. The Rider mode page, `GET /api/v1/admin/rider/status` and the server's log show each feed's URL, and `GTFS_STATIC_URL`, without its user name, password, query string and fragment, so a key there stays out of all three; one in the path does not. |
+| `TRUSTED_GTFS_RT_URLS` | empty | Optional | Comma-separated external full-dataset GTFS-RT VehiclePositions feeds used to corroborate rider reports. Surrounding spaces and empty entries are dropped, so a trailing comma is not a feed. URLs are not validated at startup: an unreachable one fails per poll, is recorded in the feed health, and leaves that feed's last-known entities in place. The server's own driver-reported positions are always trusted; with no external feed, a trip no driver reports has corroboration `unavailable`. A trip with two or more vehicles on it at once, in a feed or among this server's drivers, as on a route run by headway, also has corroboration `unavailable`: it isn't known which vehicle the rider is on, so the rider is checked against none. The trip still counts as covered, so no rider estimate is published for it. The Rider mode page, `GET /api/v1/admin/rider/status` and the server's log show each feed's URL, and `GTFS_STATIC_URL`, without its user name, password, query string and fragment, so a key there stays out of all three; one in the path does not. |
 | `TRUSTED_FEED_POLL` | `30s` | Optional | How often each trusted feed is polled. Must be positive; zero, negative or unparseable warns and defaults. |
 | `TRUSTED_FEED_MAX_AGE` | `5m` | Optional | Trusted entities older than this are dropped from the snapshot. Must be positive; zero, negative or unparseable warns and defaults. |
 | `RIDER_JWT_TTL` | `8760h` | Optional | Rider token lifetime (one year by default). Must be positive; zero, negative or unparseable warns and defaults. |

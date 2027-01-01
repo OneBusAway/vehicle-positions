@@ -2,7 +2,9 @@ package admin
 
 import (
 	"bytes"
+	"html"
 	"net/http"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 func TestFormatMinutes(t *testing.T) {
@@ -175,6 +178,38 @@ func TestTripsPage_StatusLinksKeepTheSearch(t *testing.T) {
 	assert.NotContains(t, body, "No trips yet")
 }
 
+// TestTripsPage_OffersDeactivatedVehicles: a deactivated vehicle keeps its
+// trips, so it can be picked, and stays picked when the page is filtered by it.
+func TestTripsPage_OffersDeactivatedVehicles(t *testing.T) {
+	ui := newTestAdminUI(t)
+	trips := &apitest.FakeTripLister{}
+	ui.trips = trips
+	wireFakeVehicleStore(ui, newFakeVehicleStore(
+		store.VehicleResponse{ID: "bus-1", Label: "Retired Bus"},
+		store.VehicleResponse{ID: "bus-2"},
+		store.VehicleResponse{ID: "bus-3", Label: "Bus Three", Active: true},
+		store.VehicleResponse{ID: "bus-4", Active: true},
+	))
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	options := func(body string) []string {
+		return regexp.MustCompile(`<option value="[^"]*"[^<]*</option>`).FindAllString(body, -1)
+	}
+
+	assert.Equal(t, []string{
+		`<option value="">All vehicles</option>`,
+		`<option value="bus-3">Bus Three</option>`,
+		`<option value="bus-4">bus-4</option>`,
+		`<option value="bus-1">Retired Bus (deactivated)</option>`,
+		`<option value="bus-2">bus-2 (deactivated)</option>`,
+	}, options(getAdminPage(t, mux, "/admin/trips")), "the active vehicles come first")
+
+	body := getAdminPage(t, mux, "/admin/trips?vehicle_id=bus-1")
+	assert.Equal(t, "bus-1", trips.Captured.VehicleID)
+	assert.Contains(t, options(body), `<option value="bus-1" selected>Retired Bus (deactivated)</option>`)
+}
+
 // TestTripDetailPage_Tones: early is red and late is blue, as in the driver
 // apps, and a stop inside the on-time window is never called late.
 func TestTripDetailPage_Tones(t *testing.T) {
@@ -222,4 +257,22 @@ func TestTripDetailPage_WorksWithoutTheScript(t *testing.T) {
 	assert.Contains(t, body, `<input type="range" id="trip-slider" min="0" max="0" step="1" value="0" disabled aria-label="Report shown on the map">`)
 	assert.Contains(t, body, `<script src="`+assetURL(t, "vendor/leaflet/leaflet.js")+`" defer></script>`)
 	assert.Contains(t, body, `<link rel="preconnect" href="https://tile.openstreetmap.org">`, "the replay's map has its tile server connected early, as the live map does")
+}
+
+func TestTripsPage_StartDateRangeIsKeptWhileBrowsing(t *testing.T) {
+	ui := newTestAdminUI(t)
+	ui.trips = &apitest.FakeTripLister{Trips: make([]model.TripSummary, adminPageSize+1)}
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	page := html.UnescapeString(getAdminPage(t, mux, "/admin/trips?from=2026-11-01&through=2026-11-02&q=dana&route_id=R1&page=2"))
+	assert.Contains(t, page, `name="route_id" placeholder="Route ID" value="R1"`)
+	assert.Contains(t, page, `name="from" type="date" value="2026-11-01"`)
+	assert.Contains(t, page, `name="through" type="date" value="2026-11-02"`)
+	assert.Contains(t, page, `href="/admin/trips?from=2026-11-01&page=1&q=dana&route_id=R1&status=completed&through=2026-11-02"`)
+	assert.Contains(t, page, `href="/admin/trips?from=2026-11-01&page=3&q=dana&route_id=R1&through=2026-11-02"`)
+
+	for _, query := range []string{"from=2026-02-30", "through=2026-11", "from=2026-11-02&through=2026-11-01"} {
+		assert.Equal(t, http.StatusBadRequest, requestAdminPage(t, mux, "/admin/trips?"+query).Code, query)
+	}
 }

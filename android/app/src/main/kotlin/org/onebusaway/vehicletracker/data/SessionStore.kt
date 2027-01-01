@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.core.CorruptionException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -196,11 +197,16 @@ class EncryptedSessionStore(
         migrateLegacyToken()
         emitAll(
             dataStore.data
-                // An unreadable session file reads as logged out, retrying so later sign-ins
-                // still come through to ApiHolder and AppNavViewModel rather than terminating
-                // the flow (#1258). Corruption is read as signed out without propagating,
-                // matching the uncorrupted empty session behavior.
-                .retryWithEmptyOnIoFailure(LOG_TAG, "the session", retriesCorruption = true)
+                // Transient, non-corruption I/O failures retry so later sign-ins still reach
+                // ApiHolder and AppNavViewModel (#1258). Production sessionDataStore replaces
+                // corrupt files via its configured corruption handler. If corruption reaches this
+                // fallback, it emits emptyPreferences() and completes the flow; it does not
+                // resubscribe. This fallback is retained for stores that still surface corruption,
+                // including test fakes.
+                .catch { e ->
+                    if (e is CorruptionException) emit(emptyPreferences()) else throw e
+                }
+                .retryWithEmptyOnIoFailure(LOG_TAG, "the session")
                 .map { prefs ->
                     Session(
                         serverUrl = prefs[Keys.SERVER_URL],

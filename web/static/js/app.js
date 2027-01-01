@@ -218,9 +218,14 @@
     });
   }
 
-  /* Alerts and Feed health reload themselves, at a fragment too (reloadData in the server). */
-  var reloads = $("main[data-reload]");
-  if (reloads) setTimeout(function () { location.reload(); }, reloads.dataset.reload * 1000);
+  /* Alerts and Feed health reload themselves, at a fragment too (reloadData in the server);
+     Alerts waits while #alerts-q or #wh-q is focused or edited. */
+  var reloads = $("main[data-reload]"), inputs = $$("#alerts-q, #wh-q");
+  if (reloads) setInterval(function () {
+    if (!inputs.some(function (el) {
+      return document.activeElement === el || el.value !== el.defaultValue;
+    })) location.reload();
+  }, reloads.dataset.reload * 1000);
 
   /* Chips that show the alerts of one kind. The Alerts page reloads itself every 30 s, so the chip picked
      is kept for the tab. A kind with no open alert says so, and one kept from before the reload goes back
@@ -264,7 +269,7 @@
     $("p", dlg).textContent = f.dataset.confirmText || "";
     var yes = $("[data-yes]", dlg);
     yes.textContent = f.dataset.confirmOk || "OK";
-    yes.onclick = function () { dlg.close(); sending(f); VT.going(); f.submit(); };
+    yes.onclick = function () { dlg.close(); sending(f); VT.going(null, f); f.submit(); };
     dlg.showModal();
   });
 
@@ -320,17 +325,19 @@
   /* A click on a link or a form's button is answered at once: it looks pressed, and a line runs along the top
      if the next page has not come within 150 ms (the stylesheet holds the line back that long). The next page
      replaces all of it; it is taken off here for a page brought back by Back, and after ten seconds when no
-     page came: a download, or a navigation that was stopped. */
-  var pressed = null, waited = 0;
+     page came: a download, or a navigation that was stopped. Until then a form that changes something is not
+     sent again: a second click would publish a notice twice, or make a second key. */
+  var pressed = null, posted = null, waited = 0;
   function arrived() {
     clearTimeout(waited);
     if (pressed) pressed.classList.remove("going");
-    pressed = null;
+    pressed = posted = null;
     document.documentElement.classList.remove("waiting");
   }
-  VT.going = function (el) {
+  VT.going = function (el, form) {
     arrived();
     pressed = el || null;
+    posted = form && form.method === "post" ? form : null;
     if (pressed) pressed.classList.add("going");
     document.documentElement.classList.add("waiting");
     waited = setTimeout(arrived, 10000);
@@ -344,7 +351,9 @@
     if (a.hash && a.pathname === location.pathname && a.search === location.search) return;
     VT.going(a);
   });
-  document.addEventListener("submit", function (ev) { if (!ev.defaultPrevented) { sending(ev.target); VT.going(ev.submitter); } });
+  // On the way down, so that a form already sent does not open its dialog again either.
+  document.addEventListener("submit", function (ev) { if (ev.target === posted) { ev.preventDefault(); ev.stopImmediatePropagation(); } }, true);
+  document.addEventListener("submit", function (ev) { if (!ev.defaultPrevented) { sending(ev.target); VT.going(ev.submitter, ev.target); } });
   window.addEventListener("pageshow", arrived);
 
   /* Search: jump to a page, route, vehicle, driver or trip. "/" or Ctrl K opens it. Pages come from the
@@ -419,7 +428,7 @@
           return { g: "Routes", i: "route", t: (r.short_name + " " + r.long_name).trim() || r.id, s: "", h: "/admin/reports?route_id=" + encodeURIComponent(r.id) };
         });
         draw();
-      }, function () {});
+      }, function () { routes = null; });
     }
     sel = 0; q.value = ""; found = []; failed = null; draw(); pal.showModal(); q.focus();
   }
@@ -429,7 +438,7 @@
       var typing = /INPUT|TEXTAREA|SELECT/.test(ev.target.tagName || "") || ev.target.isContentEditable;
       if ((ev.key === "/" && !typing) || ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k")) { ev.preventDefault(); openPalette(); }
     });
-    q.addEventListener("input", function () { sel = 0; draw(); clearTimeout(timer); timer = setTimeout(ask, 150); });
+    q.addEventListener("input", function () { sel = 0; clearTimeout(timer); if (q.value.trim()) timer = setTimeout(ask, 150); else { ++asked; failed = null; found = []; foundFor = ""; } draw(); });
     q.addEventListener("keydown", function (ev) {
       if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && shown.length) {
         ev.preventDefault();

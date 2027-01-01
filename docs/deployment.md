@@ -35,7 +35,7 @@ few seconds of feed continuity.
 |---|---|
 | Host | A Linux server with a public IP. 1 vCPU and 1 GB RAM comfortably serves a fleet of tens of vehicles; the process holds one small record per active vehicle in memory. [`load-test.md`](load-test.md) has measured numbers for 50, 100 and 200 vehicles reporting every 10 seconds, with the server and PostgreSQL given one CPU and 1 GB each. |
 | Disk | Sized for `location_points`, the only table that grows quickly. Fifty vehicles reporting every 10 seconds over a 16-hour service day is roughly 105 million rows a year (see the README's [Data Retention & Privacy](../README.md#31-server-go) notes). Turn on retention (section 6) and this stops mattering. |
-| PostgreSQL | 15 or newer. The project's own stack runs `postgres:17-alpine` (`docker-compose.yml`), so 17 is the best-tested choice for a new install. It may run on the same host or a managed service. |
+| PostgreSQL | 15 or newer. The project's own stack runs `postgres:19-alpine` (`docker-compose.yml`), so 19 is the best-tested choice for a new install. It may run on the same host or a managed service. |
 | GTFS schedule | Your agency's GTFS static zip, at a URL the server can download or as a file on the host. The server will not start without one: drivers pick their route and run from it. Use the same feed OneBusAway uses (section 11). |
 | DNS + TLS | A hostname (`tracker.example.org` throughout this guide) pointing at the host, and a certificate. Section 7 uses Let's Encrypt. |
 | Build tooling | Either Docker (option A) **or** Go 1.27.5 or newer (option B, `go.mod` declares `go 1.27.5`). Option A can pull the published image, `ghcr.io/onebusaway/vehicle-positions`, instead of building one. |
@@ -99,7 +99,15 @@ Rules that apply to the whole table:
 | Variable | Default | Purpose |
 |---|---|---|
 | `GTFS_STATIC_URL` | — (required) | Your agency's GTFS static zip, as an `http(s)://` URL or a local file path. Drivers pick their route and run from it. The server logs an error and exits 1 if it is unset, before touching the database, or if the feed cannot be downloaded or parsed at startup and the database holds no copy of it from an earlier start. With a copy, it starts on that and logs a warning. |
-| `GTFS_STATIC_REFRESH` | `24h` | How often the schedule is re-downloaded. A failed refresh keeps the previous index and logs. After a start on the saved copy, it is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; a zero or negative value is rejected with a warning and the default is used. |
+| `GTFS_STATIC_REFRESH` | `24h` | How often to check for a new schedule. HTTP feeds with `ETag` or `Last-Modified` are revalidated before downloading again. A failed refresh keeps the previous index and logs. After a start on the saved copy, it is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; a zero or negative value is rejected with a warning and the default is used. |
+
+Before deploying a new schedule, run `vehicle-positions check-gtfs -source /path/to/schedule.zip`
+to see how many routes, stops and trip templates the driver catalog can use.
+The check uses the normal loader and works without a database or a server
+secret. Omit `-source` to check the file or HTTP(S) URL in `GTFS_STATIC_URL`.
+Add `-date YYYY-MM-DD` to require usable scheduled trips on that service date,
+including any calendar exceptions. An invalid feed or a selected date with no
+usable trips gives a nonzero exit status.
 
 ### Driver app map
 
@@ -295,6 +303,43 @@ who can read this file can mint an administrator session for your server.
 
 ### 4.3 `compose.yaml`
 
+#### Upgrading an existing PostgreSQL 17 volume
+
+For a fresh installation, skip to the Compose file below. PostgreSQL 19 cannot
+use a 17 data directory directly. The image now stores the cluster under
+`/var/lib/postgresql/19/docker` and mounts the volume at `/var/lib/postgresql`.
+Keep the old volume intact for rollback. Do not run `docker compose down -v`.
+
+1. Before changing the Compose file, save a copy of it and stop all writers.
+   With the 17 database still running, run the following from the project
+   directory in a POSIX shell. Use the same Compose file and project name
+   throughout. These commands use the database user configured in the container.
+
+   ```sh
+   umask 077
+   docker compose stop server
+   docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > vehicle-positions-17.dump
+   ```
+
+2. Check that the dump succeeded and keep a backup off the host. Run
+   `docker compose down` without removing volumes. Update the image and mount
+   as shown below, changing **both** occurrences of `pgdata` to a fresh volume
+   name such as `pgdata19` in your file. Keep the database name and user unchanged.
+3. Start only the new database and restore before starting the application.
+
+   ```sh
+   docker compose up -d --wait db
+   docker compose exec -T db sh -c 'pg_restore --single-transaction -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < vehicle-positions-17.dump
+   ```
+
+4. Verify the restore succeeded and compare table counts with the old database.
+   Run `docker compose up -d` and check the server logs before allowing writes.
+   If the restore fails, stop the new stack, restore the saved Compose file and
+   start the 17 stack with its original volume. Rolling back after writes resume
+   requires reconciling those writes.
+
+#### Compose file
+
 Save this next to the `.env` file as `/srv/vehicle-positions/compose.yaml`,
 replacing `X.Y.Z` with the version you pulled (or the whole `image:` value with
 `vehicle-positions:<SHA>` if you built your own).
@@ -302,7 +347,7 @@ replacing `X.Y.Z` with the version you pulled (or the whole `image:` value with
 ```yaml
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: vehicle_positions
@@ -311,7 +356,7 @@ services:
     # No `ports:` on purpose. The database is reachable from the server
     # container over the compose network and from nowhere else.
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U vehicle_positions"]
       interval: 5s
@@ -889,9 +934,13 @@ scrape_configs:
 |---|---|
 | `vehicle_positions_reports_total{outcome}` | Counter of position reports since the server started: `accepted`, `ignored` (a fix coarser than 100 m, answered and dropped), `invalid`, `unauthorized`, `rate_limited`, `server_error`. |
 | `vehicle_positions_feed_fetches_total{outcome}` | Counter of GTFS-RT feed fetches: `served`, `refused`, `invalid`, `server_error`. |
+| `vehicle_positions_feed_fetches_by_type_total{feed,outcome}` | The same outcomes since startup for each feed: `vehicle_positions`, `trip_updates`, and `service_alerts`. Each series includes both protobuf and JSON fetches. |
 | `..._reports_last_hour`, `..._feed_fetches_last_hour` | The same over the last hour, the Health page's numbers. |
 | `vehicle_positions_vehicles_reporting` | Vehicles with a report accepted in the last full minute. |
+| `vehicle_positions_gtfs_checked_timestamp_seconds` | When the schedule was last loaded or confirmed unchanged. |
 | `vehicle_positions_gtfs_loaded_timestamp_seconds`, `_gtfs_routes`, `_gtfs_trips` | When the schedule was downloaded, and its size. |
+| `vehicle_positions_arrival_table_reloads_total{outcome}`, `vehicle_positions_arrival_table_rows`, `vehicle_positions_arrival_table_last_success_timestamp_seconds` | Successful and failed reads of learned arrival times, the number of stop-pair and time rows used for predictions, and the last successful read in Unix seconds. Present only with arrival predictions enabled. The last-success sample appears after the first successful read. |
+| `vehicle_positions_gtfs_service_ends_timestamp_seconds` | When the loaded timetable’s last scheduled trip finishes, including overnight and frequency runs. Omitted when there is no scheduled service. |
 | `vehicle_positions_alerts{kind}` | Open alerts by kind, as the Alerts page lists them. `vehicle_positions_alerts_listed` is 0 when the database could not be read and the alerts are missing. |
 | `vehicle_positions_build_info{goversion,revision}` | Always 1. The published image is built without git, so its `revision` is `unknown`. |
 | `vehicle_positions_db_pool_connections{state}`, `vehicle_positions_db_pool_max_connections` | Current acquired, idle, total and constructing connections, and the configured maximum. |
@@ -906,7 +955,7 @@ scrape_configs:
 The counts are kept in memory, so a restart starts them again from zero;
 Prometheus's `rate()` and `increase()` handle that. For example, alert on
 `increase(vehicle_positions_reports_total{outcome="server_error"}[10m]) > 0`, or
-on `time() - vehicle_positions_gtfs_loaded_timestamp_seconds > 2 * 86400` when
+on `time() - vehicle_positions_gtfs_checked_timestamp_seconds > 2 * 86400` when
 the daily schedule refresh has stopped working.
 
 ### Logs
@@ -935,6 +984,11 @@ Watch both levels, not just `ERROR`. Several failures that matter are logged at
 `rider: GTFS refresh failed, keeping the previous index` and
 `rider: trusted feed poll failed, keeping the previous vehicles` (rider mode is
 running on stale data). `location retention prune failed` is logged at `ERROR`.
+
+The **Schedule** row on **Overview** shows when a static GTFS refresh failed.
+A server that starts on its saved copy shows **Cached copy** until it loads
+the source again. The system continues to use the last valid schedule while
+the latest refresh is failing.
 
 ### What to alert on
 
@@ -1030,6 +1084,18 @@ sudo -u postgres psql -d vehicle_positions -c "SELECT id, email, active FROM use
 Afterwards, search Users for `+duplicate` and give each one a real address
 or deactivate it.
 
+The upgrade that adds migration 000046 removes the spaces around vehicle
+labels, agency tags and user names saved by earlier versions, so a vehicle
+tagged `north ` now matches the `north` filter. A user whose name was blank
+gets their email address as the name. To list them, run this right after you
+upgrade. It also lists anyone whose name was already their email address, so
+check each one before you change it:
+
+```bash
+sudo -u postgres psql -d vehicle_positions -c "SELECT id, email FROM users
+  WHERE name = email ORDER BY id"
+```
+
 Read the release notes for new default-on surfaces before you upgrade. The
 admin UI is the example the README calls out: it did not exist in earlier
 versions and it is **on by default**, so an upgrade exposes `/admin` unless you
@@ -1101,9 +1167,13 @@ If you configure it with `GTFS_RT_FEEDS` instead, put both URLs in one object,
 `[{"tripUpdatesUrl":"…/gtfs-rt/trip-updates","vehiclePositionsUrl":"…/gtfs-rt/vehicle-positions","agencyIds":["YOUR_AGENCY"]}]`:
 two objects are two sources, and the one with positions alone shows nothing.
 
-The trip updates feed has one `TripUpdate` per driver vehicle whose delay the
-server measured from its latest report: where it is along its trip's shape
-against the timetable's time for that point. It carries the trip as the
+The trip updates feed has one `TripUpdate` per scheduled trip instance with a
+measured delay. If several vehicles report the same trip ID, service date,
+and start time, the last published vehicle keeps supplying the delay while
+it has an eligible report. Otherwise the most recently received eligible report
+wins. The delay measures where the vehicle is along the shape against the
+timetable's time for that point.
+The update carries the trip as the
 positions feed describes it, the same `vehicle.id`, which is how the Java
 server pairs the two, `delay` in seconds (positive late), and one
 `stop_time_update` for the stop the vehicle is at or heading to, with the same
@@ -1113,8 +1183,8 @@ time the server interpolates for it between the timed stops either side, so a
 consumer always has a time, not a delay with nothing to add it to. The Java
 server adds the delay to the timetable for the trip's later stops. A vehicle
 whose delay is not known is left out rather than sent as on time, so the Java
-server does not show it at that moment: a trip in `frequencies.txt`, which has
-no timetable to be late against; a driver who gave only the route; a vehicle
+server does not show it at that moment: a headway-based trip (`exact_times=0`), which has
+no fixed timetable; a driver who gave only the route; a vehicle
 off its route, not yet left its first stop or past its last; a vehicle the
 server restored at startup, until its next report; every rider-reported trip;
 and a vehicle more than 90 minutes early or late, which is on another run

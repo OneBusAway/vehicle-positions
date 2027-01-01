@@ -163,14 +163,11 @@ func HandleRiderAdminRides(store store.RideLister) http.HandlerFunc {
 			return
 		}
 
-		hasMore := len(rides) > limit
-		if hasMore {
-			rides = rides[:limit]
-		}
+		rides, hasMore := httpx.TrimListPage(rides, limit)
 
 		entries := make([]adminRideEntry, 0, len(rides))
-		for _, ride := range rides {
-			entries = append(entries, adminRideEntryOf(ride))
+		for i := range rides {
+			entries = append(entries, adminRideEntryOf(&rides[i]))
 		}
 		httpx.WriteJSON(w, http.StatusOK, adminRidesResponse{
 			Count:   len(entries),
@@ -181,7 +178,7 @@ func HandleRiderAdminRides(store store.RideLister) http.HandlerFunc {
 }
 
 // adminRideEntryOf is one stored ride as the admin list reports it.
-func adminRideEntryOf(ride store.Ride) adminRideEntry {
+func adminRideEntryOf(ride *store.Ride) adminRideEntry {
 	entry := adminRideEntry{
 		ID:                 ride.ID,
 		RiderID:            ride.RiderID,

@@ -578,6 +578,27 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/rider/logout:
+    post:
+      tags: [rider]
+      summary: Revoke the caller's rider token
+      description: |
+        Adds the caller's own `jti` to the revocation list, ending the rider
+        session before the token would otherwise expire. A caller can only
+        revoke the token it presents. A rider token without a `jti` is rejected
+        with `401` before it gets here.
+      security:
+        - riderAuth: []
+      responses:
+        '204':
+          description: Rider token revoked.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/v1/rider/rides:
     post:
       tags: [rider]
@@ -796,8 +817,8 @@ paths:
             type: string
             pattern: '^[0-9]{8}$'
           description: |
-            GTFS service date as `YYYYMMDD`. Defaults to the service date the
-            loaded schedule considers current.
+            GTFS service date as `YYYYMMDD`, and a real calendar date. Defaults
+            to the service date the loaded schedule considers current.
       responses:
         '200':
           description: Coverage for this trip.
@@ -896,12 +917,13 @@ paths:
       tags: [feed]
       summary: GTFS-RT Trip Updates feed
       description: |
-        Returns a standards-compliant GTFS-RT `FeedMessage` with one
-        `TripUpdate` per driver vehicle, among those that have reported
-        within the staleness threshold, whose delay against its trip's
-        timetable the server measured from its latest report. The Java
-        OneBusAway server builds its vehicles from a trip updates feed, so it
-        needs this one alongside the positions feed.
+        Returns a GTFS-RT `FeedMessage` with one `TripUpdate` per scheduled
+        trip instance with a measured delay. When multiple vehicles report the
+        same trip ID, service date and start time, the last published vehicle
+        keeps supplying the delay and vehicle ID while eligible. Otherwise
+        the most recently received eligible report wins. The Java OneBusAway server builds
+        its vehicles from a trip updates feed, so it needs this one alongside
+        the positions feed.
 
         Each `TripUpdate` carries the trip as the positions feed describes it,
         the same `vehicle.id`, the report's timestamp capped as the positions
@@ -910,9 +932,14 @@ paths:
         same delay on its `arrival` and an arrival `time`, the stop's time in
         the timetable plus the delay. For a stop whose times `stop_times.txt`
         leaves blank, the timetable's time is the one interpolated between the
-        timed stops either side. A vehicle is left out, rather than published
-        as on time, when its delay is not known: no `trip_id`, a trip in
-        `frequencies.txt`, off its route, not yet left its first stop or past
+        timed stops either side. When the vehicle has predicted arrivals
+        (`ARRIVAL_PREDICTIONS_ENABLED`, off by default), there is instead one
+        `stop_time_update` for each stop from the one it is at or heading to
+        through the last one the timetable has a time for, each with its own
+        delay and time. A vehicle is left out, rather than published
+        as on time, when its delay is not known: no `trip_id`, a trip
+        `frequencies.txt` runs by headway alone (an `exact_times=1` departure
+        is published), off its route, not yet left its first stop or past
         its last, or more than 90 minutes early or late, which puts it on
         another run than the one it names. Rider-derived trips are never
         included.
@@ -1218,9 +1245,10 @@ paths:
 
         The texts are trimmed and must be plain: one with an HTML tag or a
         control character is refused, since apps show a notice's text as it
-        is written. Each route and stop must be in the loaded schedule, and
-        a route named with a stop must call there. A notice whose `ends_at`
-        has already passed is refused.
+        is written. Each route and stop must be in the loaded schedule. A
+        stop target can also name a station with served platforms. A route
+        named with a stop or station must call there. A notice whose
+        `ends_at` has already passed is refused.
 
         `400` means the notice breaks one of these rules; `503` means no
         schedule is loaded, so there is no route or stop for a notice to
@@ -1418,6 +1446,18 @@ paths:
             Only what the account with this user id did: the changes it made,
             and its sign-ins and sign-outs. Failed sign-ins to it are left out,
             since who was at them is unknown.
+        - in: query
+          name: from
+          schema:
+            type: string
+            format: date
+          description: First date to include, using the schedule timezone or UTC if no schedule is loaded.
+        - in: query
+          name: through
+          schema:
+            type: string
+            format: date
+          description: Last date to include, using the same timezone. It must be on or after `from` when both are given.
         - $ref: '#/components/parameters/ListLimitQuery'
         - $ref: '#/components/parameters/ListOffsetQuery'
       responses:
@@ -1797,6 +1837,8 @@ paths:
         cap to set `has_more`, so a truncated response is distinguishable
         from an exact fit. A CSV body has no field to carry that in, so the
         CSV variant reports it in the `X-Has-More` response header.
+        Follow the `Link` header to continue within the original window.
+        Ties in the device timestamp are ordered by descending row ID.
       parameters:
         - in: query
           name: from
@@ -1814,6 +1856,13 @@ paths:
             type: integer
             format: int64
           description: End of the window, Unix seconds, inclusive. Defaults to the current server time.
+        - in: query
+          name: before_id
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          description: Exclusive row ID at the upper timestamp. Supplied with `to` in continuation links.
         - in: query
           name: limit
           required: false
@@ -1840,6 +1889,10 @@ paths:
             `trip_id` is prefixed with `'` when it starts with a character a
             spreadsheet would treat as a formula.
           headers:
+            Link:
+              description: Relative next-page link when more fixes remain, for either format.
+              schema:
+                type: string
             X-Has-More:
               description: |
                 Sent with the CSV variant, where it stands in for the JSON
@@ -1895,6 +1948,12 @@ paths:
           schema:
             type: string
           description: Restrict to one vehicle. Omit for all vehicles.
+        - in: query
+          name: route_id
+          schema:
+            type: string
+            maxLength: 100
+          description: Match one stored GTFS route ID exactly. Omit or pass an empty string for all routes.
         - in: query
           name: user_id
           required: false
@@ -2006,9 +2065,38 @@ paths:
         `cursor` and `after_id` cannot be used together. `limit` applies to
         each page and defaults to 1,000.
 
+        With `format=csv`, the response contains only eligible reports for
+        this trip, newest first, in the inclusive `from` and `to` timestamp
+        window. The download is limited to `limit` reports. CSV mode does
+        not accept `cursor` or `after_id`.
+
         A non-numeric `id` returns `404` rather than `400` — the handler
         treats an unparseable id as a trip that does not exist.
       parameters:
+        - in: query
+          name: format
+          required: false
+          schema:
+            type: string
+            enum: [json, csv]
+            default: json
+          description: Response encoding. CSV is sent as an attachment.
+        - in: query
+          name: from
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Inclusive Unix timestamp for the start of the CSV window. Defaults to the start of the trip's history. Must not exceed `to`.
+        - in: query
+          name: to
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Inclusive Unix timestamp for the end of the CSV window. Defaults to the end of the trip's available history.
         - in: query
           name: limit
           required: false
@@ -2046,11 +2134,22 @@ paths:
           description: |
             One bounded page of the trip's reports. `points` is empty when
             no reports match this page, including when the trip has no recorded
-            fixes; the `trip` summary is still returned.
+            fixes; the `trip` summary is still returned. The CSV variant
+            contains the report rows with the header
+            `timestamp,latitude,longitude,bearing,speed,accuracy,trip_id,received_at`.
+          headers:
+            X-Has-More:
+              description: Sent with CSV. `true` means the selected window has more reports than the download limit allowed.
+              schema:
+                type: string
+                enum: ['true', 'false']
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/TripTrail'
+            text/csv:
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2186,7 +2285,7 @@ paths:
   /api/v1/admin/reports/service:
     get:
       tags: [admin]
-      summary: One service day's report of trips run and on-time performance
+      summary: Service report of trips run and on-time performance
       description: |
         The same report the admin UI's Reports page shows: for each route with
         service that day, the trips the GTFS calendar and calendar_dates
@@ -2279,7 +2378,15 @@ paths:
           schema:
             type: string
             format: date
-          description: The service day, `YYYY-MM-DD`. Defaults to yesterday in the agency's timezone.
+          description: The last service day, `YYYY-MM-DD`. Defaults to yesterday in the agency's timezone.
+        - in: query
+          name: days
+          required: false
+          schema:
+            type: integer
+            enum: [1, 7, 28]
+            default: 1
+          description: Number of service days ending at `date`. A 7- or 28-day period requires `format=csv`.
         - in: query
           name: format
           required: false
@@ -2290,7 +2397,8 @@ paths:
           description: |
             Response encoding. `csv` returns `text/csv` with a
             `Content-Disposition: attachment` header naming the file
-            `service-report-<date>.csv`.
+            `service-report-<date>.csv` for one day and
+            `service-report-<first-date>-to-<date>.csv` for a period.
       responses:
         '200':
           description: |
@@ -2299,6 +2407,9 @@ paths:
             the percentages to one decimal place and empty where the JSON has
             null. A route id or name starting with a character a spreadsheet
             would treat as a formula is prefixed with `'`.
+            A period CSV lists one row per route and service day with scheduled
+            service, oldest day first. The period adds `gaps_judged`, `bunched`,
+            `long_gaps`, `gaps_unknown`, and `extra_wait_s`.
           content:
             application/json:
               schema:
@@ -2434,9 +2545,10 @@ paths:
         before they reach the handler. The
         minutes and the total are kept in memory: a restart starts them again
         from `since`. Each hour is saved to the database when it closes, and
-        the hour in progress when the server stops, so `hours` is kept
-        through a restart; `LOCATION_RETENTION_PERIOD` deletes the hours older
-        than it. Requires the `admin` or `viewer` role.
+        changes to the hour in progress every minute and when the server
+        stops, so `hours` is kept through a restart, and a crash loses about a
+        minute of counts at most; `LOCATION_RETENTION_PERIOD` deletes the
+        hours older than it. Requires the `admin` or `viewer` role.
 
         A report is `accepted` (2xx), `ignored` (the `200` of a live report
         whose fix was coarser than 100 metres, which is not an accepted one and
@@ -2486,6 +2598,16 @@ paths:
         Paging is offset-based. The handler reads one row past `limit` to set
         `has_more`, so a truncated page is distinguishable from an exact fit.
       parameters:
+        - in: query
+          name: seen
+          schema:
+            type: string
+            enum: [never, recent, older]
+          description: |
+            Filter by recorded sign-in activity. `never` selects accounts with
+            no recorded sign-in or refresh, `recent` selects accounts last seen
+            within 30 days, and `older` selects accounts last seen earlier.
+            Omit to include all accounts.
         - $ref: '#/components/parameters/ListLimitQuery'
         - $ref: '#/components/parameters/ListOffsetQuery'
       responses:
@@ -2507,7 +2629,7 @@ paths:
       tags: [admin]
       summary: Create a user
       description: |
-        Requires the `admin` role. Request bodies are capped at 1 KiB.
+        Requires the `admin` role. Request bodies are capped at 8 KiB.
       requestBody:
         required: true
         content:
@@ -2576,7 +2698,7 @@ paths:
       summary: Update a user
       description: |
         Updates name, email, role and, optionally, password or active status. Requires the `admin` role. Request
-        bodies are capped at 1 KiB. Making an account a `viewer` unassigns
+        bodies are capped at 8 KiB. Making an account a `viewer` unassigns
         every vehicle assigned to it in the same change, since a viewer can't
         drive.
       requestBody:
@@ -3415,9 +3537,11 @@ components:
         label:
           type: string
           maxLength: 255
+          description: Stored without surrounding spaces.
         agency_tag:
           type: string
           maxLength: 255
+          description: Stored without surrounding spaces.
 
     VehicleList:
       type: object
@@ -3465,9 +3589,12 @@ components:
         name:
           type: string
           minLength: 1
+          maxLength: 255
+          description: Stored without surrounding spaces. One of only spaces is refused as missing.
         email:
           type: string
           format: email
+          maxLength: 255
           description: Stored lower-case. An email another account has in any case is a duplicate (409).
         password:
           $ref: '#/components/schemas/Password'
@@ -3483,9 +3610,12 @@ components:
         name:
           type: string
           minLength: 1
+          maxLength: 255
+          description: Stored without surrounding spaces. One of only spaces is refused as missing.
         email:
           type: string
           format: email
+          maxLength: 255
           description: Stored lower-case. An email another account has in any case is a duplicate (409).
         role:
           type: string
@@ -3604,12 +3734,14 @@ components:
         - trip_db_id
         - route_id
         - driver_name
+        - occupancy_status
         - stop_id
         - stop_sequence
         - current_status
         - schedule_deviation_s
         - reported_at
         - updated_at
+        - agency_tag
       properties:
         vehicle_id:
           $ref: '#/components/schemas/VehicleID'
@@ -3618,6 +3750,9 @@ components:
           description: |
             The vehicle's label, or the vehicle id when the vehicle has no
             row in the vehicles table.
+        agency_tag:
+          type: string
+          description: Registry agency tag, or an empty string when the vehicle has no tag.
         latitude:
           type: number
           format: double
@@ -3641,6 +3776,10 @@ components:
           type: [string, 'null']
         driver_name:
           type: [string, 'null']
+        occupancy_status:
+          type: [string, 'null']
+          enum: [EMPTY, MANY_SEATS_AVAILABLE, FEW_SEATS_AVAILABLE, STANDING_ROOM_ONLY, CRUSHED_STANDING_ROOM_ONLY, FULL, NOT_ACCEPTING_PASSENGERS, null]
+          description: GTFS-RT occupancy named by the driver's latest accepted report, or null when omitted.
         stop_id:
           type: [string, 'null']
           description: |
@@ -3762,6 +3901,7 @@ components:
           type: string
           minLength: 1
           maxLength: 255
+          description: Stored without surrounding spaces. One of only spaces is refused as missing.
 
     NoticeList:
       type: object
@@ -3815,6 +3955,13 @@ components:
         description:
           type: string
           description: The rest of the notice, with its line breaks. Plain text.
+        language:
+          type: string
+          description: The stored BCP 47 language tag for the main text, when one was provided or inferred while writing translations.
+        translations:
+          type: array
+          items:
+            $ref: '#/components/schemas/NoticeTranslation'
         url:
           type: string
           description: A page with more, or empty.
@@ -3874,6 +4021,16 @@ components:
           type: string
           maxLength: 1200
           description: Plain text. Its line breaks are kept.
+        language:
+          type: string
+          maxLength: 63
+          description: BCP 47 language tag for the main text. With translations, this uses the schedule language when omitted and is required if the schedule has none.
+        translations:
+          type: array
+          maxItems: 3
+          description: Additional copies of the header and description. Each language must be unique and differ from the main language.
+          items:
+            $ref: '#/components/schemas/NoticeTranslation'
         url:
           type: string
           maxLength: 500
@@ -3902,11 +4059,31 @@ components:
           items:
             $ref: '#/components/schemas/NoticeTarget'
 
+    NoticeTranslation:
+      type: object
+      additionalProperties: false
+      required: [language, header, description]
+      properties:
+        language:
+          type: string
+          maxLength: 63
+          description: BCP 47 language tag.
+        header:
+          type: string
+          maxLength: 120
+          description: One line of plain text.
+        description:
+          type: string
+          maxLength: 1200
+          description: Plain text. Its line breaks are kept.
+
     NoticeTarget:
       type: object
       description: |
-        A route (`route_id`), a stop (`stop_id`), or a route at one stop
-        (both). The ids are the schedule's.
+        A route (`route_id`), a stop or station (`stop_id`), or a route at
+        one stop or station (both). The ids are the schedule's. A station
+        resolves to its served platform stops in the service alerts feed,
+        limited to platforms the named route serves when `route_id` is set.
       properties:
         route_id:
           type: string
@@ -4005,7 +4182,7 @@ components:
             account that could not be signed in to.
         action:
           type: string
-          enum: [create, update, activate, deactivate, delete, set_password, assign_vehicle, unassign_vehicle, end, sign_in, sign_out, sign_in_failed, retry, retry_all]
+          enum: [create, update, activate, deactivate, delete, set_password, assign_vehicle, unassign_vehicle, end, sign_in, sign_out, sign_in_failed, retry, retry_all, test]
         before:
           type: [object, 'null']
           description: |
@@ -4310,8 +4487,8 @@ components:
           type: string
           pattern: '^([0-9]{8})?$'
           description: |
-            GTFS service date as `YYYYMMDD`. Defaults to the trip's current
-            service date when omitted or empty.
+            GTFS service date as `YYYYMMDD`, and a real calendar date. Defaults
+            to the trip's current service date when omitted or empty.
         route_id:
           type: string
           maxLength: 100
@@ -5926,9 +6103,11 @@ components:
         route_id:
           type: string
           maxLength: 100
+          description: Stored without surrounding spaces.
         gtfs_trip_id:
           type: string
           maxLength: 100
+          description: Stored without surrounding spaces.
 
     EndTripRequest:
       type: object

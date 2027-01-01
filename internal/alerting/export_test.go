@@ -102,6 +102,13 @@ func (h *alertWebhook) Status() AlertWebhookStatus { return h.status() }
 // Stats is stats.
 func (h *alertWebhook) Stats(ctx context.Context) AlertWebhookStats { return h.stats(ctx) }
 
+func (h *alertWebhook) SetHeldCountsForTest(held, fallback int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.heldCount = held
+	h.heldFallbackCount = fallback
+}
+
 // Payload is what the event posts.
 func (ev alertWebhookEvent) Payload() alertWebhookPayload { return ev.payload }
 

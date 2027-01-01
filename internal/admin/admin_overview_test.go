@@ -360,6 +360,43 @@ func TestOverviewSystem(t *testing.T) {
 	assert.Equal(t, "No rider has signed up yet", overviewSystem(in, ix.Timezone())[2].Detail)
 }
 
+func TestOverviewSystemShowsLastSuccessfulScheduleCheck(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	checked := ix.Stats().LoadedAt.Add(time.Hour)
+	in := overviewInput{now: checked, ix: ix.Revalidated(checked)}
+	schedule := overviewSystem(in, ix.Timezone())[1]
+	assert.Contains(t, schedule.Detail, "loaded "+ix.Stats().LoadedAt.In(ix.Timezone()).Format("15:04"))
+	assert.Contains(t, schedule.Detail, "Last checked "+checked.In(ix.Timezone()).Format("2 Jan 2006 at 15:04"))
+}
+
+func TestOverviewSystemShowsScheduledServiceExpiry(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		switch name {
+		case "calendar.txt":
+			return []byte("service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"WEEKDAY,1,1,1,1,1,0,0,20261214,20261218\nSAT,0,0,0,0,0,1,0,20261214,20261218\n" +
+				"UNUSED,1,1,1,1,1,1,1,20261214,20351231\n")
+		case "calendar_dates.txt":
+			return []byte("service_id,date,exception_type\nWEEKDAY,20261218,2\nWEEKDAY,20261219,1\n")
+		}
+		return body
+	})
+	zone := ix.Timezone()
+	lastArrival := time.Date(2026, time.December, 20, 1, 20, 0, 0, zone)
+	for _, tc := range []struct {
+		now   time.Time
+		state string
+	}{
+		{lastArrival.AddDate(0, 0, -10), "OK"},
+		{lastArrival.Add(-time.Minute), "Ending soon"},
+		{lastArrival, "Expired"},
+	} {
+		row := overviewSystem(overviewInput{ix: ix, now: tc.now}, zone)[1]
+		assert.Equal(t, tc.state, row.State)
+		assert.Contains(t, row.Detail, "20 Dec 2026 at 01:20", "the last run finishes on the next civil day")
+	}
+}
+
 // TestReportCache: today's report is worked out once a minute, however often
 // the Overview asks, and again for another day or a reloaded schedule.
 func TestReportCache(t *testing.T) {
@@ -401,10 +438,10 @@ func TestReportCache(t *testing.T) {
 
 	// Today again: the reporter keeps a day whose service is over itself, so
 	// only today's read reaches the store every time.
-	store.Err = errors.New("db down")
+	store.SetErr(errors.New("db down"))
 	_, err := cache.get(context.Background(), r, index, "2026-09-02")
 	require.Error(t, err)
-	store.Err = nil
+	store.SetErr(nil)
 	get("2026-09-02")
 	assert.Equal(t, 6, store.Reads, "a failed read is not kept")
 }
@@ -462,7 +499,7 @@ func TestDashboardPage_Overview(t *testing.T) {
 	ui.activeTrips = &apitest.FakeActiveTrips{M: map[string]store.ActiveTripInfo{"bus-1": {TripID: 8, RouteID: "R1", GtfsTripID: "T1", DriverName: "Achieng"}}}
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	mid := t1.Shape.PointAt(t1.Shape.Length / 2)
-	ui.tracker.MarkTripStarted("bus-1")
+	ui.tracker.MarkTripStarted("bus-1", 8)
 	require.True(t, ui.tracker.UpdateAuthorized(&model.LocationReport{VehicleID: "bus-1", VehicleLabel: "Bus <1>", TripID: "T1", RouteID: "R1", Latitude: mid.Lat, Longitude: mid.Lon, Timestamp: time.Now().Unix()}, time.Now()))
 
 	body := getAdminPage(t, mux, "/admin/dashboard")
@@ -496,7 +533,7 @@ func TestDashboardPage_Errors(t *testing.T) {
 	})
 	t.Run("the report", func(t *testing.T) {
 		r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
-		store.Err = errors.New("database down")
+		store.SetErr(errors.New("database down"))
 		ui, mux := newOverviewMux(t, 1, 1)
 		ui.reports = r
 		assert.Equal(t, http.StatusInternalServerError, requestAdminPage(t, mux, "/admin/dashboard").Code)

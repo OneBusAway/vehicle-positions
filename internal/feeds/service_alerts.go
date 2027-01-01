@@ -1,6 +1,7 @@
 package feeds
 
 import (
+	"cmp"
 	"net/http"
 	"strconv"
 	"time"
@@ -30,7 +31,8 @@ func HandleGetServiceAlerts(board *notices.Board) http.HandlerFunc {
 // and no app could place it.
 func buildServiceAlerts(snap *notices.Snapshot, now time.Time) *gtfsrt.FeedMessage {
 	entities := make([]*gtfsrt.FeedEntity, 0, len(snap.Postings))
-	for _, p := range snap.Postings {
+	for i := range snap.Postings {
+		p := &snap.Postings[i]
 		if p.InFeed() {
 			entities = append(entities, noticeEntity(p, snap.Language))
 		}
@@ -52,8 +54,9 @@ func NoticeEntityID(id int64) string { return "notice-" + strconv.FormatInt(id, 
 // start and end are. severity_level, the tts_ texts, cause_detail and
 // effect_detail are left out: they are experimental, and the apps that show
 // alerts work the severity out from the effect.
-func noticeEntity(p notices.Posting, language string) *gtfsrt.FeedEntity {
-	n := p.Notice
+func noticeEntity(p *notices.Posting, language string) *gtfsrt.FeedEntity {
+	n := &p.Notice
+	language = cmp.Or(n.Language, language)
 	period := &gtfsrt.TimeRange{Start: proto.Uint64(unixTimestamp(n.StartsAt))}
 	if n.EndsAt != nil {
 		period.End = proto.Uint64(unixTimestamp(*n.EndsAt))
@@ -65,6 +68,10 @@ func noticeEntity(p notices.Posting, language string) *gtfsrt.FeedEntity {
 		Effect:          gtfsrt.Alert_Effect(gtfsrt.Alert_Effect_value[n.Effect]).Enum(),
 		HeaderText:      translated(n.Header, language),
 		DescriptionText: translated(n.Description, language),
+	}
+	for _, translation := range n.Translations {
+		alert.HeaderText.Translation = append(alert.HeaderText.Translation, newTranslation(translation.Header, translation.Language))
+		alert.DescriptionText.Translation = append(alert.DescriptionText.Translation, newTranslation(translation.Description, translation.Language))
 	}
 	if n.URL != "" {
 		alert.Url = translated(n.URL, language)
@@ -89,11 +96,15 @@ func noticeEntity(p notices.Posting, language string) *gtfsrt.FeedEntity {
 // with the schedule's language when it gives one. The spec lets a lone
 // translation go untagged.
 func translated(text, language string) *gtfsrt.TranslatedString {
+	return &gtfsrt.TranslatedString{Translation: []*gtfsrt.TranslatedString_Translation{newTranslation(text, language)}}
+}
+
+func newTranslation(text, language string) *gtfsrt.TranslatedString_Translation {
 	translation := &gtfsrt.TranslatedString_Translation{Text: proto.String(text)}
 	if language != "" {
 		translation.Language = proto.String(language)
 	}
-	return &gtfsrt.TranslatedString{Translation: []*gtfsrt.TranslatedString_Translation{translation}}
+	return translation
 }
 
 // unixTimestamp clamps negative pre-1970 timestamps to 0 so uint64 conversion

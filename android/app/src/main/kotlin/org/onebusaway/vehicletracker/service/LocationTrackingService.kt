@@ -40,7 +40,6 @@ import org.onebusaway.vehicletracker.data.TripGeometryStore
 import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.data.TripStateStore
 import org.onebusaway.vehicletracker.data.WaitingReports
-import org.onebusaway.vehicletracker.data.loadFor
 import org.onebusaway.vehicletracker.engine.AdherenceTracker
 import org.onebusaway.vehicletracker.ui.routes.routeColorArgb
 import java.io.IOException
@@ -105,8 +104,19 @@ internal suspend fun activeTripOrAskDriver(
 }
 
 /**
+ * The marks kept with trip [tripDbId], or none when they can't be read: the trip still reports without them, but one
+ * that had reached its last stop has to be driven again, and a Keep going is forgotten.
+ */
+internal suspend fun marksOrNone(tripStateStore: TripStateStore, tripDbId: Long): Set<TripMark> = try {
+    tripStateStore.marks(tripDbId)
+} catch (e: IOException) {
+    AppLog.w(TAG, "Could not read the marks of trip $tripDbId; carrying on without them", e)
+    emptySet()
+}
+
+/**
  * Keeps each mark that trip [tripDbId] gains with the stored trip, beyond those [kept] there already, once each as it
- * comes. One that can't be written still holds until Android closes the app.
+ * comes. One that can't be written holds only until the service stops: its next start reads the stored marks again.
  */
 internal suspend fun keepMarks(states: Flow<TrackingState>, tripDbId: Long, kept: Set<TripMark>, tripStateStore: TripStateStore) {
     val seen = kept.toMutableSet()
@@ -177,7 +187,7 @@ class LocationTrackingService : Service() {
             // Judged here, beside the report rather than inside it: the reporter is about reaching
             // the server, and adherence holds with no network at all.
             adherenceTracker?.let { tracker ->
-                val adherence = tracker.onFix(fix) ?: return@let
+                val adherence = tracker.onFix(fix, loc.elapsedRealtimeNanos) ?: return@let
                 trackingRepository.update { it.copy(adherence = adherence, marks = it.marks + tracker.marks) }
             }
             scope.launch { tripReporter.report(trip, fix) }
@@ -248,7 +258,7 @@ class LocationTrackingService : Service() {
             val geometry = runBlocking { tripGeometryStore.loadFor(trip) }
             // Only the start of a new trip carries the extra: Resume, a reboot and Android's own restart do not.
             val justStarted = intent?.getBooleanExtra(EXTRA_TRIP_JUST_STARTED, false) == true
-            val marks = runBlocking { tripStateStore.marks(trip.tripDbId) }
+            val marks = runBlocking { marksOrNone(tripStateStore, trip.tripDbId) }
             adherenceTracker = AdherenceTracker(geometry, justStarted, marks)
             // Before the trip shows as active, so a trip resumed after the app was killed never shows "0 sent".
             runBlocking { tripReporter.carryOnCount(trip) }

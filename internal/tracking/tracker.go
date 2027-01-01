@@ -27,6 +27,9 @@ type VehicleState struct {
 	Accuracy     *float64
 	Timestamp    int64
 	UpdatedAt    time.Time // server time when this report was received
+	// ServerTripID is the database trips.id of the run this report belongs to,
+	// or 0 for startup seeds and direct Update calls.
+	ServerTripID int64
 	// OccupancyStatus is the occupancy_status this report carried, "" when it
 	// carried none.
 	OccupancyStatus string
@@ -58,6 +61,9 @@ type VehicleState struct {
 	// reports. Only driver reports reach the tracker, so a rider-derived
 	// vehicle never has one.
 	ScheduleDeviation *time.Duration
+	// ScheduledDate is the service date ScheduleDeviation was measured
+	// against. It is empty when there was no measurement.
+	ScheduledDate string
 	// ScheduledArrival is when the timetable has the vehicle's trip reach
 	// StopID on the run ScheduleDeviation was measured against: the stop's
 	// arrival_time, or for a stop whose times stop_times.txt left blank, the
@@ -76,6 +82,16 @@ type VehicleState struct {
 	PredictedArrivals []PredictedArrival
 }
 
+// ServiceDate is the GTFS service date of the reported run, when known.
+func (v *VehicleState) ServiceDate() string {
+	return cmp.Or(v.StartDate, v.ScheduledDate, v.StartTimeDate)
+}
+
+type tripStartHint struct {
+	serverTripID int64
+	at           time.Time
+}
+
 // Tracker maintains an in-memory map of current vehicle positions.
 type Tracker struct {
 	mu       sync.RWMutex
@@ -84,12 +100,19 @@ type Tracker struct {
 	// removedAt is when Remove last dropped each vehicle, so UpdateAuthorized
 	// can tell a report that raced a removal from one that came after it.
 	removedAt map[string]time.Time
+	// removedTrips is when RemoveTrip last ended each server trip, so
+	// UpdateAuthorized can reject delayed reports for an ended trip without
+	// fencing off a new trip on the same vehicle.
+	removedTrips map[int64]time.Time
+	// reportedTrips records when each server trip first had a report accepted,
+	// so a delayed MarkTripStarted cannot reset its next projection to 0.
+	reportedTrips map[int64]time.Time
 	// tripStarted is when each vehicle started a trip, for those that have
 	// since their last report: that report is the trip's first, and is placed
 	// from the start of the shape. A start older than maxAge gives no hint, so
 	// a first report that comes after a long silence gets none, like any other
 	// vehicle with no recent place; cleanup drops it.
-	tripStarted map[string]time.Time
+	tripStarted map[string]tripStartHint
 	// locator places each accepted report on its GTFS trip; nil places none,
 	// which leaves every vehicle's stop fields unset.
 	locator *TripLocator
@@ -107,13 +130,15 @@ func NewTracker(maxAge time.Duration) *Tracker {
 	}
 
 	t := &Tracker{
-		vehicles:    make(map[string]*VehicleState),
-		seen:        make(map[string]struct{}),
-		removedAt:   make(map[string]time.Time),
-		tripStarted: make(map[string]time.Time),
-		now:         time.Now,
-		maxAge:      maxAge,
-		done:        make(chan struct{}),
+		vehicles:      make(map[string]*VehicleState),
+		seen:          make(map[string]struct{}),
+		removedAt:     make(map[string]time.Time),
+		removedTrips:  make(map[int64]time.Time),
+		reportedTrips: make(map[int64]time.Time),
+		tripStarted:   make(map[string]tripStartHint),
+		now:           time.Now,
+		maxAge:        maxAge,
+		done:          make(chan struct{}),
 	}
 
 	go func() {
@@ -166,44 +191,80 @@ func (t *Tracker) Update(loc *model.LocationReport) {
 
 // UpdateAuthorized is Update for a report whose authorization began at
 // authorizedAt, placing the vehicle on its trip when a locator is set. A
-// Remove since then wins and the report is not applied: the vehicle was
-// deactivated while the report was being authorized and saved, and publishing
-// it would put the vehicle back in the feed until it went stale. A vehicle
-// removed before authorizedAt and reactivated since is updated as usual. A
-// report older than the vehicle's current one is dropped, since it would move
-// the vehicle back. It reports false only when a Remove won.
+// vehicle-wide Remove or a trip-scoped RemoveTrip (for loc.ServerTripID) at or
+// after authorizedAt wins and the report is not applied, because the vehicle
+// was deactivated or that trip ended while the report was being authorized and
+// saved. A removal before authorizedAt does not block reports for a reactivated
+// vehicle or a later trip. An outdated report — from an earlier server trip, or
+// with an older timestamp on the same trip — is ignored while still returning
+// true; false is returned only when an applicable Remove or RemoveTrip fence
+// blocked the report.
 func (t *Tracker) UpdateAuthorized(loc *model.LocationReport, authorizedAt time.Time) bool {
-	place := t.place(loc)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if removed, ok := t.removedAt[loc.VehicleID]; ok && !removed.Before(authorizedAt) {
-		return false
-	}
-	// An older report that finishes after a newer one lost the race: storing
-	// it would move the vehicle back. Ignore an already-expired cached report so
-	// an expired future-dated position cannot block a fresh corrected report
-	// before cleanup runs. The startup seed also keeps the latest report by its
-	// own timestamp.
-	cutoff := t.now().Add(-t.maxAge)
-	if prev, ok := t.vehicles[loc.VehicleID]; ok && prev.UpdatedAt.After(cutoff) && loc.Timestamp < prev.Timestamp {
+	id := loc.VehicleID
+	for {
+		t.mu.RLock()
+		locator, previous, started := t.locator, t.vehicles[id], t.tripStarted[id]
+		hint := t.hint(loc)
+		t.mu.RUnlock()
+
+		// Projection walks the shape. Keep it outside the lock so feed
+		// requests and reports from other vehicles can make progress.
+		var place tripPlace
+		if locator != nil {
+			place = locator.locate(loc, hint)
+		}
+
+		t.mu.Lock()
+		if removed, ok := t.removedAt[id]; ok && !removed.Before(authorizedAt) {
+			t.mu.Unlock()
+			return false
+		}
+		if loc.ServerTripID > 0 {
+			if removed, ok := t.removedTrips[loc.ServerTripID]; ok && !removed.Before(authorizedAt) {
+				t.mu.Unlock()
+				return false
+			}
+		}
+		// An older report that finishes after a newer one lost the race.
+		// An expired future-dated position cannot block a corrected report.
+		// A delayed report from an earlier server trip cannot replace a newer
+		// trip, and a newer trip's report is never blocked by an older trip's
+		// fast phone clock. When the cached state is a startup seed
+		// (ServerTripID == 0), same-trip ordering still applies unless this
+		// report belongs to a confirmed newly started trip.
+		if loc.ServerTripID > 0 {
+			if ts, ok := t.tripStarted[id]; ok && ts.serverTripID > loc.ServerTripID {
+				t.mu.Unlock()
+				return true
+			}
+		}
+		current := t.vehicles[id]
+		if current != nil && current.UpdatedAt.After(t.now().Add(-t.maxAge)) {
+			if loc.ServerTripID > 0 && current.ServerTripID > 0 && loc.ServerTripID < current.ServerTripID {
+				t.mu.Unlock()
+				return true
+			}
+			sameTrip := current.ServerTripID == loc.ServerTripID
+			if !sameTrip && current.ServerTripID == 0 {
+				ts, hasStart := t.tripStarted[id]
+				confirmedNewTrip := hasStart && ts.serverTripID == loc.ServerTripID && ts.at.After(t.now().Add(-t.maxAge))
+				sameTrip = !confirmedNewTrip
+			}
+			if sameTrip && loc.Timestamp < current.Timestamp {
+				t.mu.Unlock()
+				return true
+			}
+		}
+		// A report or trip start accepted during projection can change
+		// which pass of the shape is closest to the vehicle's last place.
+		if locator != t.locator || (locator != nil && (previous != current || started != t.tripStarted[id])) {
+			t.mu.Unlock()
+			continue
+		}
+		t.update(loc, place)
+		t.mu.Unlock()
 		return true
 	}
-	t.update(loc, place)
-	return true
-}
-
-// place is where loc puts its vehicle on its trip. Only the hint is read under
-// the lock: the projection is a pass over every segment of the shape, and the
-// feed reads the tracker on every request.
-func (t *Tracker) place(loc *model.LocationReport) tripPlace {
-	t.mu.RLock()
-	locator := t.locator
-	hint := t.hint(loc)
-	t.mu.RUnlock()
-	if locator == nil {
-		return tripPlace{}
-	}
-	return locator.locate(loc, hint)
 }
 
 // MarkTripStarted records that vehicleID has just started a trip, so its next
@@ -211,10 +272,27 @@ func (t *Tracker) place(loc *model.LocationReport) tripPlace {
 // Ending a trip removes the vehicle, so that report would otherwise find no
 // place to start from however short the layover, and on a loop or an
 // out-and-back the nearest pass at the terminal is the one that ends there.
-func (t *Tracker) MarkTripStarted(vehicleID string) {
+func (t *Tracker) MarkTripStarted(vehicleID string, serverTripID int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.tripStarted[vehicleID] = t.now()
+	if serverTripID > 0 {
+		if _, ended := t.removedTrips[serverTripID]; ended {
+			return
+		}
+		if _, reported := t.reportedTrips[serverTripID]; reported {
+			return
+		}
+		if ts, ok := t.tripStarted[vehicleID]; ok && ts.serverTripID > serverTripID {
+			return
+		}
+		if v, ok := t.vehicles[vehicleID]; ok && v.ServerTripID > serverTripID {
+			return
+		}
+	}
+	t.tripStarted[vehicleID] = tripStartHint{
+		serverTripID: serverTripID,
+		at:           t.now(),
+	}
 }
 
 // hint is where to project loc from, with t.mu held: the vehicle's last place
@@ -226,7 +304,8 @@ func (t *Tracker) MarkTripStarted(vehicleID string) {
 // an out-and-back on the outbound pass beside it.
 func (t *Tracker) hint(loc *model.LocationReport) *float64 {
 	// Checked here as well as by cleanup, which runs only once every maxAge.
-	if at, ok := t.tripStarted[loc.VehicleID]; ok && at.After(t.now().Add(-t.maxAge)) {
+	if ts, ok := t.tripStarted[loc.VehicleID]; ok && ts.at.After(t.now().Add(-t.maxAge)) &&
+		(loc.ServerTripID == 0 || ts.serverTripID == 0 || ts.serverTripID == loc.ServerTripID) {
 		start := 0.0
 		return &start
 	}
@@ -234,7 +313,8 @@ func (t *Tracker) hint(loc *model.LocationReport) *float64 {
 	if !ok || !prev.UpdatedAt.After(t.now().Add(-t.maxAge)) {
 		return nil
 	}
-	if prev.TripID != loc.TripID || prev.StartDate != loc.StartDate {
+	if (prev.ServerTripID > 0 && loc.ServerTripID > 0 && prev.ServerTripID != loc.ServerTripID) ||
+		prev.TripID != loc.TripID || prev.StartDate != loc.StartDate {
 		start := 0.0
 		return &start
 	}
@@ -256,7 +336,12 @@ func copyOf[T any](p *T) *T {
 // place on its trip.
 func (t *Tracker) update(loc *model.LocationReport, place tripPlace) {
 	t.seen[loc.VehicleID] = struct{}{}
-	delete(t.tripStarted, loc.VehicleID)
+	if loc.ServerTripID > 0 {
+		t.reportedTrips[loc.ServerTripID] = t.now()
+	}
+	if ts, ok := t.tripStarted[loc.VehicleID]; ok && (ts.serverTripID == loc.ServerTripID || ts.serverTripID == 0 || loc.ServerTripID == 0) {
+		delete(t.tripStarted, loc.VehicleID)
+	}
 
 	bearing, speed, accuracy := copyOf(loc.Bearing), copyOf(loc.Speed), copyOf(loc.Accuracy)
 
@@ -291,6 +376,7 @@ func (t *Tracker) update(loc *model.LocationReport, place tripPlace) {
 		Accuracy:     accuracy,
 		Timestamp:    loc.Timestamp,
 		UpdatedAt:    received,
+		ServerTripID: loc.ServerTripID,
 		StopID:       place.stopID,
 		StopSequence: place.stopSequence,
 		StoppedAt:    place.stoppedAt,
@@ -301,6 +387,7 @@ func (t *Tracker) update(loc *model.LocationReport, place tripPlace) {
 		FrequencyBased:    frequencyBased,
 		StartTimeDate:     startTimeDate,
 		ScheduleDeviation: place.deviation,
+		ScheduledDate:     place.scheduledDate,
 		ScheduledArrival:  place.scheduledArrival,
 		AlongShape:        place.alongShape,
 		PredictedArrivals: place.arrivals,
@@ -312,13 +399,32 @@ func (t *Tracker) update(loc *model.LocationReport, place tripPlace) {
 }
 
 // Remove drops a vehicle's latest position, so it leaves the feed now rather
-// than when it goes stale. Used when the vehicle's trip ends and when an admin
-// deactivates the vehicle.
+// than when it goes stale. Used when an admin deactivates the vehicle.
 func (t *Tracker) Remove(vehicleID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.vehicles, vehicleID)
+	delete(t.tripStarted, vehicleID)
 	t.removedAt[vehicleID] = t.now()
+}
+
+// RemoveTrip drops a vehicle's latest position only if it belongs to
+// serverTripID, and records a per-trip removal fence so delayed reports for
+// that ended trip cannot publish without blocking a subsequent trip on the same
+// vehicle.
+func (t *Tracker) RemoveTrip(vehicleID string, serverTripID int64) {
+	if serverTripID <= 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.removedTrips[serverTripID] = t.now()
+	if v, ok := t.vehicles[vehicleID]; ok && (v.ServerTripID == serverTripID || v.ServerTripID == 0) {
+		delete(t.vehicles, vehicleID)
+	}
+	if ts, ok := t.tripStarted[vehicleID]; ok && ts.serverTripID == serverTripID {
+		delete(t.tripStarted, vehicleID)
+	}
 }
 
 // ActiveVehicles returns vehicles that have reported within the staleness threshold.
@@ -365,8 +471,7 @@ func (t *Tracker) OnlyVehicleOnTrip(tripID string) (VehicleState, bool) {
 }
 
 // ResolveTrip returns the freshest active vehicle running tripID on startDate
-// and how many active vehicles match it. Exact service-date matches (on
-// StartDate, or StartTimeDate when a placed frequency run omitted it) take
+// and how many active vehicles match it. Exact service-date matches take
 // precedence over undated vehicles; vehicles running another service date are
 // ignored. When startDate is empty, only undated vehicles match.
 func (t *Tracker) ResolveTrip(tripID, startDate string) (VehicleState, int) {
@@ -393,7 +498,7 @@ func (t *Tracker) scanTrip(tripID, startDate string, anyDate bool) (VehicleState
 			}
 			continue
 		}
-		switch cmp.Or(v.StartDate, v.StartTimeDate) {
+		switch v.ServiceDate() {
 		case startDate:
 			exactCount++
 			if exact == nil || v.Timestamp > exact.Timestamp {
@@ -465,8 +570,18 @@ func (t *Tracker) cleanup() {
 			delete(t.removedAt, id)
 		}
 	}
-	for id, at := range t.tripStarted {
+	for id, at := range t.removedTrips {
 		if at.Before(cutoff) {
+			delete(t.removedTrips, id)
+		}
+	}
+	for id, at := range t.reportedTrips {
+		if at.Before(cutoff) {
+			delete(t.reportedTrips, id)
+		}
+	}
+	for id, ts := range t.tripStarted {
+		if ts.at.Before(cutoff) {
 			delete(t.tripStarted, id)
 		}
 	}

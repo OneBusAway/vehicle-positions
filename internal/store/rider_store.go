@@ -135,6 +135,20 @@ type RideLister interface {
 	ListRides(ctx context.Context, status string, limit, offset int) ([]Ride, error)
 }
 
+// RideHistoryFilter narrows the operator's ride history before pagination.
+type RideHistoryFilter struct {
+	Status    string
+	RouteID   string
+	EndReason string
+	Limit     int
+	Offset    int
+}
+
+// RideHistorySearcher lists operator ride history with additional filters.
+type RideHistorySearcher interface {
+	SearchRideHistory(ctx context.Context, filter RideHistoryFilter) ([]Ride, error)
+}
+
 // RideDay is what riders did on one service day: the rides they took, the
 // trips those rides were on, and their points, all and those that matched.
 type RideDay struct {
@@ -235,33 +249,10 @@ func (s *Store) RecordRidePoints(ctx context.Context, rideID, riderID string, po
 	if len(points) > 0 {
 		params := make([]db.InsertRidePointParams, 0, len(points))
 		for _, p := range points {
-			params = append(params, db.InsertRidePointParams{
-				RideID:                   rideID,
-				Latitude:                 p.Latitude,
-				Longitude:                p.Longitude,
-				Accuracy:                 optionalFloat(p.Accuracy),
-				Speed:                    optionalFloat(p.Speed),
-				Bearing:                  optionalFloat(p.Bearing),
-				Timestamp:                p.Timestamp,
-				Outcome:                  p.Outcome,
-				Corroboration:            p.Corroboration,
-				AlongShape:               pgtype.Float8{Float64: p.AlongShape, Valid: true},
-				DistanceToShape:          pgtype.Float8{Float64: p.DistanceToShape, Valid: true},
-				ScheduleDeviationSeconds: optionalInt4(p.ScheduleDeviationSeconds),
-			})
+			params = append(params, insertRidePointParam(rideID, p))
 		}
-		results := qtx.InsertRidePoint(ctx, params)
-		var insertErr error
-		results.Exec(func(_ int, err error) {
-			if err != nil && insertErr == nil {
-				insertErr = err
-			}
-		})
-		if err := results.Close(); err != nil && insertErr == nil {
-			insertErr = err
-		}
-		if insertErr != nil {
-			return fmt.Errorf("insert ride points: %w", insertErr)
+		if err := execBatchFirstErr(qtx.InsertRidePoint(ctx, params)); err != nil {
+			return fmt.Errorf("insert ride points: %w", err)
 		}
 	}
 
@@ -376,11 +367,27 @@ func (s *Store) ListRides(ctx context.Context, status string, limit, offset int)
 		return nil, fmt.Errorf("list rides: %w", err)
 	}
 
+	return ridesFromRows(rows), nil
+}
+
+// SearchRideHistory filters rides by status, the saved route and end reason.
+func (s *Store) SearchRideHistory(ctx context.Context, filter RideHistoryFilter) ([]Ride, error) {
+	rows, err := s.queries.SearchRideHistory(ctx, db.SearchRideHistoryParams{
+		Status: filter.Status, RouteID: filter.RouteID, EndReason: filter.EndReason,
+		RowLimit: int32(filter.Limit), RowOffset: int32(filter.Offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("search ride history: %w", err)
+	}
+	return ridesFromRows(rows), nil
+}
+
+func ridesFromRows(rows []db.Ride) []Ride {
 	rides := make([]Ride, 0, len(rows))
 	for _, row := range rows {
 		rides = append(rides, *rideFromRow(row))
 	}
-	return rides, nil
+	return rides
 }
 
 // CountRidesByDay adds up the rides of each service day from first to last,
@@ -473,6 +480,45 @@ func rideFromRow(row db.Ride) *Ride {
 		ride.EndedAt = &endedAt
 	}
 	return ride
+}
+
+// insertRidePointParam maps a RidePointRecord to sqlc batch insert parameters.
+// InsertRecoveredRidePointParams converts directly from this struct.
+func insertRidePointParam(rideID string, p RidePointRecord) db.InsertRidePointParams {
+	return db.InsertRidePointParams{
+		RideID:                   rideID,
+		Latitude:                 p.Latitude,
+		Longitude:                p.Longitude,
+		Accuracy:                 optionalFloat(p.Accuracy),
+		Speed:                    optionalFloat(p.Speed),
+		Bearing:                  optionalFloat(p.Bearing),
+		Timestamp:                p.Timestamp,
+		Outcome:                  p.Outcome,
+		Corroboration:            p.Corroboration,
+		AlongShape:               pgtype.Float8{Float64: p.AlongShape, Valid: true},
+		DistanceToShape:          pgtype.Float8{Float64: p.DistanceToShape, Valid: true},
+		ScheduleDeviationSeconds: optionalInt4(p.ScheduleDeviationSeconds),
+	}
+}
+
+type batchExecResults interface {
+	Exec(func(int, error))
+	Close() error
+}
+
+// execBatchFirstErr drains a sqlc :batchexec result stream and closes it,
+// returning the first error reported by Exec or Close.
+func execBatchFirstErr(results batchExecResults) error {
+	var firstErr error
+	results.Exec(func(_ int, err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	})
+	if err := results.Close(); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	return firstErr
 }
 
 // optionalInt4 converts an *int to a pgtype.Int4 (NULL when nil).

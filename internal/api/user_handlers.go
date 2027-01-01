@@ -2,10 +2,13 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/mail"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -46,26 +49,27 @@ type userListResponse struct {
 // query, as HandleListTrips does.
 func HandleListUsers(st store.UserPager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		limit, offset, ok := httpx.ParseListPageParams(w, r)
+		limit, offset, q, ok := httpx.ParseListSearchParams(w, r)
 		if !ok {
 			return
 		}
 
 		query := r.URL.Query()
-		q := query.Get("q")
-		if err := httpx.ValidateListQuery(q); err != nil {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
 		role := query.Get("role")
 		if !model.ValidUserRoleFilter(role) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": `role must be "", "driver", "admin" or "viewer"`})
+			return
+		}
+		seen := query.Get("seen")
+		if !model.ValidUserSeenFilter(seen) {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "seen must be never, recent or older"})
 			return
 		}
 
 		users, err := st.ListUsersPage(r.Context(), store.UserFilter{
 			Role: role,
 			Q:    q,
+			Seen: seen,
 			// Fetch one extra row to detect whether results were truncated at limit.
 			Limit:  int32(limit) + 1,
 			Offset: int32(offset),
@@ -76,13 +80,7 @@ func HandleListUsers(st store.UserPager) http.HandlerFunc {
 			return
 		}
 
-		hasMore := len(users) > limit
-		if hasMore {
-			users = users[:limit]
-		}
-		if users == nil {
-			users = make([]store.UserResponse, 0)
-		}
+		users, hasMore := httpx.TrimListPage(users, limit)
 
 		httpx.WriteJSON(w, http.StatusOK, userListResponse{
 			Count:   len(users),
@@ -122,21 +120,20 @@ func HandleCreateUser(st store.UserCreator) http.HandlerFunc {
 			return
 		}
 
+		// 8 KB holds the longest name and email with every character escaped,
+		// up to 12 bytes each.
 		var req CreateUserRequest
-		if !httpx.DecodeJSONBody(w, r, &req, 1<<10) {
+		if !httpx.DecodeJSONBody(w, r, &req, 8<<10) {
 			return
 		}
 
+		req.Name = strings.TrimSpace(req.Name)
 		if err := ValidateUserName(req.Name); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if req.Email == "" {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "email is required"})
-			return
-		}
-		if !ValidEmail(req.Email) {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "email is not valid"})
+		if err := ValidateUserEmail(req.Email); err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if req.Password == "" {
@@ -179,21 +176,19 @@ func HandleUpdateUser(st store.UserUpdater) http.HandlerFunc {
 			return
 		}
 
+		// 8 KB, as in HandleCreateUser.
 		var req UpdateUserRequest
-		if !httpx.DecodeJSONBody(w, r, &req, 1<<10) {
+		if !httpx.DecodeJSONBody(w, r, &req, 8<<10) {
 			return
 		}
 
+		req.Name = strings.TrimSpace(req.Name)
 		if err := ValidateUserName(req.Name); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if req.Email == "" {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "email is required"})
-			return
-		}
-		if !ValidEmail(req.Email) {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "email is not valid"})
+		if err := ValidateUserEmail(req.Email); err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if !model.ValidUserRole(req.Role) {
@@ -350,7 +345,28 @@ func ValidateUserName(name string) error {
 	if name == "" {
 		return errors.New("name is required")
 	}
-	return model.ValidateStorable("name", name)
+	if err := model.ValidateStorable("name", name); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(name) > httpx.MaxFieldLength {
+		return fmt.Errorf("name must be at most %d characters", httpx.MaxFieldLength)
+	}
+	return nil
+}
+
+// ValidateUserEmail checks a user's email, for the API, the forms and the CSV
+// import alike.
+func ValidateUserEmail(email string) error {
+	if email == "" {
+		return errors.New("email is required")
+	}
+	if !ValidEmail(email) {
+		return errors.New("email is not valid")
+	}
+	if utf8.RuneCountInString(email) > httpx.MaxFieldLength {
+		return fmt.Errorf("email must be at most %d characters", httpx.MaxFieldLength)
+	}
+	return nil
 }
 
 // ValidEmail reports whether email is a bare address that net/mail parses

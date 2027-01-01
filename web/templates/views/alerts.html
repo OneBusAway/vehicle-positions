@@ -6,11 +6,27 @@
   </div>
   <div class="page-actions"><span class="age"><span class="dot"></span>Updates every 30 seconds</span></div>
 </div>
+<form class="card-head filters" method="get" action="/admin/alerts" role="search" aria-label="Search alerts" style="padding:0 0 12px;min-height:0">
+  {{if .ClearedKind}}<input type="hidden" name="kind" value="{{.ClearedKind}}">{{end}}
+  {{if .ClearedRouteID}}<input type="hidden" name="route_id" value="{{.ClearedRouteID}}">{{end}}
+  {{if .Webhook.Status}}<input type="hidden" name="wh_status" value="{{.Webhook.Status}}">{{end}}
+  {{if .Webhook.Kind}}<input type="hidden" name="wh_kind" value="{{.Webhook.Kind}}">{{end}}
+  {{if .Webhook.Query}}<input type="hidden" name="wh_q" value="{{.Webhook.Query}}">{{end}}
+  {{if gt .Webhook.Page 1}}<input type="hidden" name="wh_page" value="{{.Webhook.Page}}">{{end}}
+  <label class="sr-only" for="alerts-q">Search open and cleared alerts</label>
+  <input class="input input-sm" id="alerts-q" type="search" name="q" placeholder="Search vehicle, trip, or route" value="{{.Q}}"{{if .Error}} aria-invalid="true" aria-describedby="filter-error"{{end}} style="flex:1 1 220px;max-width:340px">
+  <button class="btn btn-sm btn-tonal" type="submit">Search</button>
+  {{if .Q}}<a class="btn btn-sm btn-outline" href="{{.ClearSearchURL}}">Clear search</a>{{end}}
+</form>
+{{if not .Error}}
 <div class="alert-kinds js-only" role="group" aria-label="Show alerts by kind">
   {{range $i, $k := .Kinds}}<button class="chip" type="button" data-filter="{{.Kind}}" aria-pressed="{{if $i}}false{{else}}true{{end}}">{{.Label}} <span class="n">{{.Count}}</span></button>
   {{end}}
 </div>
-{{if .Alerts}}
+{{end}}
+{{if .Error}}
+<div class="banner banner-error" role="alert" id="filter-error">{{template "icon" "error"}}<div>{{.Error}}</div></div>
+{{else if .Alerts}}
 <div class="alert-list rise" id="alert-list">
   {{range .Alerts}}
   <article class="card alert-row" data-kind="{{.Kind}}">
@@ -28,11 +44,13 @@
   {{end}}
 </div>
 <div class="card" id="alert-none" hidden><div class="empty"><div class="empty-title">No open alerts of this kind</div><p>Pick All to see the open alerts of the other kinds.</p></div></div>
+{{else if .Q}}
+<div class="card"><div class="empty"><div class="empty-title">No open alerts match "{{.Q}}"</div><p>Clear the search to see all open alerts.</p><a class="btn btn-tonal" href="{{.ClearSearchURL}}">Clear search</a></div></div>
 {{else}}
 <div class="card empty-ok"><div class="empty"><span class="step-icon">{{template "icon-lg" "check_circle"}}</span><div class="empty-title">All clear</div><p>No vehicle on a running trip has gone quiet, left its route, stopped moving or bunched behind the one ahead, and no block's next trip is late to start.</p></div></div>
 {{end}}
 <section class="card" id="cleared" aria-labelledby="cleared-title" style="margin-top:16px">
-  <div class="card-head filters"><h3 id="cleared-title" style="flex:1 1 220px">Cleared<span class="sub" style="margin-left:10px">Newest first. Times are {{.Timezone}} time.</span></h3><div role="group" aria-label="Cleared alerts shown" style="display:flex;flex-wrap:wrap;gap:8px">{{range .ClearedKinds}}<a class="chip" href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div></div>
+  <div class="card-head filters"><h3 id="cleared-title" style="flex:1 1 220px">Cleared{{if .ClearedRouteID}} on route {{template "route-badge" .ClearedRoute}}{{end}}<span class="sub" style="margin-left:10px">Newest first. Times are {{.Timezone}} time.</span></h3><div role="group" aria-label="Cleared alerts shown" style="display:flex;flex-wrap:wrap;gap:8px">{{range .ClearedKinds}}<a class="chip" href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{if .ClearedRouteID}}<a class="btn btn-sm btn-outline" href="{{.AllRoutesURL}}">All routes</a>{{end}}</div>
   {{if .Cleared}}
   <div class="table-wrap"><table class="table cards">
     <thead><tr><th>Vehicle</th><th>Alert</th><th>Route</th><th>Raised</th><th>Cleared</th><th>Lasted</th><th><span class="sr-only">Trip</span></th></tr></thead>
@@ -50,13 +68,17 @@
       {{end}}
     </tbody>
   </table></div>
+  {{else if .Error}}
+  {{else if .Q}}
+  <div class="empty"><div class="empty-title">No cleared alerts match "{{.Q}}"</div><p>Cleared alerts are searched by vehicle ID or label, trip ID, GTFS trip ID, and route ID. Clear the search to see more history.</p><a class="btn btn-tonal" href="{{.ClearSearchURL}}#cleared">Clear search</a></div>
   {{else}}
-  <div class="empty"><div class="empty-title">{{if or .ClearedKind (gt .PageNum 1)}}No cleared alerts here{{else}}No alert has cleared yet{{end}}</div><p>An alert shows here once it clears, with when it was raised and how long it lasted.</p></div>
+  <div class="empty"><div class="empty-title">{{if or .ClearedKind .ClearedRouteID (gt .PageNum 1)}}No cleared alerts here{{else}}No alert has cleared yet{{end}}</div><p>An alert shows here once it clears, with when it was raised and how long it lasted.</p></div>
   {{end}}
   {{template "pagination" .}}
+  {{if .Cleared}}<div class="card-head"><a class="btn btn-sm btn-outline" href="{{.ClearedExportURL}}">Download CSV</a></div>{{end}}
 </section>
 <section class="card" aria-labelledby="webhook-title" style="margin-top:16px">
-  <div class="card-head"><h3 id="webhook-title" style="flex:1">Webhook</h3>{{with .Webhook.Host}}<span class="sub">Posting to {{.}}</span>{{end}}</div>
+  <div class="card-head"><h3 id="webhook-title" style="flex:1">Webhook</h3>{{with .Webhook.Host}}<span class="sub">Posting to {{.}}</span>{{if not $.Shell.ReadOnly}}<form method="post" action="/admin/alerts/webhooks/test" style="margin:0"><button class="btn btn-sm" type="submit">Send test post</button></form>{{end}}{{end}}</div>
   {{with .Webhook}}
   {{if .Host}}
   <div class="table-wrap"><table class="table table-dense" id="webhook-status">
@@ -74,44 +96,87 @@
   <p class="card-note">Alerts are only on this page. To post them to a chat or another service as well, set ALERT_WEBHOOK_URL.</p>
   {{end}}
 
-  {{if .Failed}}
+  {{if .ShowDeliveries}}
   {{$canRetry := and .Host (not $.Shell.ReadOnly)}}
   {{if not .Host}}<p class="card-note">The failed posts below cannot be sent again until it is set.</p>{{end}}
-  <div class="card-head" style="justify-content:space-between">
+  <div id="webhook-deliveries" class="card-head" style="justify-content:space-between">
     <div style="display:flex;align-items:center;gap:8px">
-      <h4 style="font-size:14px;font-weight:600;margin:0">Failed Deliveries</h4>
-      <span class="pill pill-warn">{{.FailedCount}} failed</span>
+      <h4 style="font-size:14px;font-weight:600;margin:0">Recent Deliveries</h4>
+      <span class="pill plain">{{.TotalLabel}}{{if .TotalCapped}}+{{end}} total</span>
     </div>
-    {{if $canRetry}}
+    {{if and $canRetry .AnyRetryable}}
     <form method="post" action="/admin/alerts/webhooks/retry-all" style="margin:0">
       <button class="btn btn-sm" type="submit">Retry all</button>
     </form>
     {{end}}
   </div>
+  <div class="card-head filters" style="padding-top:0;gap:8px;flex-wrap:wrap">
+    <div role="group" aria-label="Webhook deliveries by status" style="display:flex;flex-wrap:wrap;gap:6px">
+      {{range .StatusLinks}}<a class="chip" href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+    </div>
+    <div role="group" aria-label="Webhook deliveries by alert kind" style="display:flex;flex-wrap:wrap;gap:6px">
+      {{range .KindLinks}}<a class="chip" href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+    </div>
+    <form method="get" action="/admin/alerts#webhook-deliveries" role="search" aria-label="Search webhook deliveries by trip" style="display:flex;align-items:center;gap:6px;margin-left:auto">
+      {{if .Status}}<input type="hidden" name="wh_status" value="{{.Status}}">{{end}}
+      {{if .Kind}}<input type="hidden" name="wh_kind" value="{{.Kind}}">{{end}}
+      {{if $.ClearedKind}}<input type="hidden" name="kind" value="{{$.ClearedKind}}">{{end}}
+      {{if $.ClearedRouteID}}<input type="hidden" name="route_id" value="{{$.ClearedRouteID}}">{{end}}
+      {{if $.Q}}<input type="hidden" name="q" value="{{$.Q}}">{{end}}
+      {{if gt $.PageNum 1}}<input type="hidden" name="page" value="{{$.PageNum}}">{{end}}
+      <label class="sr-only" for="wh-q">Search by trip ID or GTFS trip ID</label>
+      <input class="input input-sm" id="wh-q" type="search" name="wh_q" placeholder="Trip ID or GTFS trip ID" value="{{.Query}}" style="width:190px">
+      <button class="btn btn-sm btn-tonal" type="submit">Search</button>
+      {{if .Query}}<a class="btn btn-sm btn-outline" href="{{.ClearSearchURL}}">Clear</a>{{end}}
+    </form>
+  </div>
+  {{if .Deliveries}}
   <div class="table-wrap" style="margin-top:8px"><table class="table table-dense">
-    <thead><tr><th>Alert</th><th>Attempts</th><th>Error</th><th>Queued</th>{{if $canRetry}}<th>Action</th>{{end}}</tr></thead>
+    <thead><tr><th>Alert</th><th>Status</th><th>Attempts</th><th>Error</th><th>When</th><th>Actions</th></tr></thead>
     <tbody>
-      {{range .Failed}}
+      {{range .Deliveries}}
       <tr>
         <td class="nowrap strong">{{.What}}</td>
+        <td class="nowrap">{{if eq .Status "delivered"}}<span class="pill pill-ok">Delivered</span>{{else if eq .Status "failed"}}<span class="pill pill-warn">Failed</span>{{else}}<span class="muted">Pending</span>{{end}}</td>
         <td class="num nowrap">{{.Attempts}}</td>
-        <td class="muted" style="max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{.Error}}">{{.Error}}</td>
-        <td class="nowrap muted">{{.When}}</td>
-        {{if $canRetry}}
+        <td class="muted" style="max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{.Error}}">{{if .Error}}{{.Error}}{{else}}—{{end}}</td>
+        <td class="nowrap muted">{{.When}}{{with .DeliveredAt}}<span class="sub">Delivered {{.}}</span>{{else}}{{with .NextRetryAt}}<span class="sub">Next retry {{.}}</span>{{end}}{{end}}</td>
         <td class="c-actions">
-          {{if .AlertOver}}
-              <span class="muted">Alert Ended!</span>
-          {{else}}
-            <form method="post" action="/admin/alerts/webhooks/{{.ID}}/retry" style="margin:0">
-              <button class="btn btn-sm" type="submit">Retry</button>
-            </form>
-          {{end}}
+          <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px">
+            <a class="btn btn-sm btn-outline" href="{{.DetailsURL}}">Details</a>
+            {{if $canRetry}}
+              {{if eq .Status "failed"}}
+                {{if .AlertOver}}
+                  <span class="muted">Alert Ended!</span>
+                {{else if .Superseded}}
+                  <span class="muted">Superseded</span>
+                {{else}}
+                  <form method="post" action="/admin/alerts/webhooks/{{.ID}}/retry" style="margin:0">
+                    <button class="btn btn-sm" type="submit">Retry</button>
+                  </form>
+                {{end}}
+              {{end}}
+            {{end}}
+          </div>
         </td>
-        {{end}}
       </tr>
       {{end}}
     </tbody>
   </table></div>
+  {{else if .DeliveriesError}}
+  <p class="card-note muted">Couldn't load deliveries. Try again in a moment.</p>
+  {{else}}
+  <p class="card-note muted">No posts match.</p>
+  {{end}}
+  {{if or .PrevURL .NextURL}}
+  <div class="pager" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px 0">
+    <span class="muted" style="font-size:13px">Page {{.Page}}{{if .TotalPages}} of {{.TotalPages}}{{end}}</span>
+    <div style="display:flex;gap:8px">
+      {{if .PrevURL}}<a class="btn btn-sm btn-outline" href="{{.PrevURL}}">Previous</a>{{end}}
+      {{if .NextURL}}<a class="btn btn-sm btn-outline" href="{{.NextURL}}">Next</a>{{end}}
+    </div>
+  </div>
+  {{end}}
   {{end}}
   {{end}}
 </section>

@@ -53,7 +53,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -87,7 +87,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -126,6 +126,9 @@ jobs:
 
       - name: Build Docker image
         run: docker build -t vehicle-positions:ci .
+
+      - name: Build demo simulator image
+        run: docker build -f demo/simulator.Dockerfile -t vehicle-positions-simulator:ci .
 
   web-assets:
     name: Tailwind CSS verification

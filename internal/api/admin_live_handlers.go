@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
@@ -40,6 +42,9 @@ type liveVehicleEntry struct {
 	TripDBID   *int64   `json:"trip_db_id"`
 	RouteID    *string  `json:"route_id"`
 	DriverName *string  `json:"driver_name"`
+	// OccupancyStatus is the driver's latest occupancy choice, null when
+	// the report omitted it.
+	OccupancyStatus *string `json:"occupancy_status"`
 	// StopID, StopSequence and CurrentStatus are the stop the feed names for
 	// the vehicle (feeds.StopStatus), all null when its latest report named none.
 	StopID        *string `json:"stop_id"`
@@ -51,6 +56,7 @@ type liveVehicleEntry struct {
 	ScheduleDeviationS *int64 `json:"schedule_deviation_s"`
 	ReportedAt         int64  `json:"reported_at"`
 	UpdatedAt          string `json:"updated_at"` // RFC3339 UTC
+	AgencyTag          string `json:"agency_tag"`
 }
 
 type liveVehiclesResponse struct {
@@ -62,19 +68,19 @@ type liveVehiclesResponse struct {
 // vehicles, joined with their DB label (falling back to the vehicle id when
 // the vehicle is unknown or has no label) and their current active trip, if
 // any.
-func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleManager, trips ActiveTripLister) http.HandlerFunc {
+func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleIdentityLister, trips ActiveTripLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		vehicleList, err := vehicles.ListVehicles(r.Context())
+		active := tracker.ActiveVehicles()
+		ids := make([]string, len(active))
+		for i, state := range active {
+			ids[i] = state.VehicleID
+		}
+		identities, err := vehicles.ListVehicleIdentities(r.Context(), ids)
 		if err != nil {
 			slog.Error("failed to list vehicles for live view", "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list vehicles"})
 			return
 		}
-		labels := make(map[string]string, len(vehicleList))
-		for _, v := range vehicleList {
-			labels[v.ID] = v.Label
-		}
-
 		activeTrips, err := trips.ListActiveTripsByVehicle(r.Context())
 		if err != nil {
 			slog.Error("failed to list active trips for live view", "error", err)
@@ -82,10 +88,10 @@ func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleManager
 			return
 		}
 
-		active := tracker.ActiveVehicles()
 		entries := make([]liveVehicleEntry, 0, len(active))
 		for _, state := range active {
-			label := cmp.Or(labels[state.VehicleID], state.VehicleID)
+			identity := identities[state.VehicleID]
+			label := cmp.Or(identity.Label, state.VehicleID)
 
 			entry := liveVehicleEntry{
 				VehicleID:  state.VehicleID,
@@ -97,8 +103,13 @@ func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleManager
 				GtfsTripID: state.TripID,
 				ReportedAt: state.Timestamp,
 				UpdatedAt:  state.UpdatedAt.UTC().Format(time.RFC3339),
+				AgencyTag:  identity.AgencyTag,
 			}
 
+			if occupancy, ok := model.ParseOccupancyStatus(state.OccupancyStatus); ok {
+				name := occupancy.String()
+				entry.OccupancyStatus = &name
+			}
 			if status, ok := feeds.StopStatus(state); ok {
 				stopID, sequence, name := state.StopID, state.StopSequence, status.String()
 				entry.StopID, entry.StopSequence, entry.CurrentStatus = &stopID, &sequence, &name
@@ -143,6 +154,8 @@ type TripTrailStore interface {
 		after *store.TripLocationCursor,
 		limit int,
 	) (store.TripLocationPage, error)
+
+	ListTripLocationExport(ctx context.Context, tripID, from, to int64, limit int) ([]model.LocationPoint, error)
 
 	ListTripLocationTimestampCounts(
 		ctx context.Context,
@@ -250,7 +263,7 @@ func HandleListTrips(store model.TripLister) http.HandlerFunc {
 			return
 		}
 
-		q := query.Get("q")
+		q := strings.TrimSpace(query.Get("q"))
 		if err := httpx.ValidateListQuery(q); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -268,9 +281,16 @@ func HandleListTrips(store model.TripLister) http.HandlerFunc {
 			}
 		}
 
+		routeID := strings.TrimSpace(query.Get("route_id"))
+		if err := model.ValidateTripField("route_id", routeID); err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
 		filter := model.TripFilter{
 			Status:    status,
 			VehicleID: query.Get("vehicle_id"),
+			RouteID:   routeID,
 			UserID:    userID,
 			Q:         q,
 			// Fetch one extra row to detect whether results were truncated at limit.
@@ -285,13 +305,7 @@ func HandleListTrips(store model.TripLister) http.HandlerFunc {
 			return
 		}
 
-		hasMore := len(trips) > limit
-		if hasMore {
-			trips = trips[:limit]
-		}
-		if trips == nil {
-			trips = []model.TripSummary{}
-		}
+		trips, hasMore := httpx.TrimListPage(trips, limit)
 
 		httpx.WriteJSON(w, http.StatusOK, tripListResponse{
 			Count:   len(trips),
@@ -375,7 +389,7 @@ func HandleAdminEndTrip(st store.TripByIDEnder, tracker *tracking.Tracker) http.
 			return
 		}
 
-		tracker.Remove(trip.VehicleID)
+		tracker.RemoveTrip(trip.VehicleID, trip.ID)
 		slog.Info("admin ended trip", "trip_id", trip.ID, "driver_id", trip.UserID, "vehicle_id", trip.VehicleID, "admin_sub", sub)
 		httpx.WriteJSON(w, http.StatusOK, trip)
 	}
@@ -391,7 +405,8 @@ func AdminSub(r *http.Request) string {
 }
 
 // HandleTripLocations returns a single trip's summary joined with its
-// location trail, for the admin trip detail/map view. A non-numeric,
+// location trail, for the admin trip detail/map view. The CSV format exports
+// the same eligible points inside an optional timestamp window. A non-numeric,
 // non-positive, or unknown {id} produces 404, since none identifies a real
 // trip.
 func HandleTripLocations(st TripTrailStore) http.HandlerFunc {
@@ -412,7 +427,27 @@ func HandleTripLocations(st TripTrailStore) http.HandlerFunc {
 		}
 
 		query := r.URL.Query()
+		format := query.Get("format")
+		if format != "" && format != "json" && format != "csv" {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be json or csv"})
+			return
+		}
+		csvDownload := format == "csv"
 		var cursor *store.TripLocationCursor
+		var from, to int64
+		if csvDownload {
+			var fromErr, toErr error
+			from, fromErr = parseOptionalInt64(query.Get("from"), 0)
+			to, toErr = parseOptionalInt64(query.Get("to"), math.MaxInt64)
+			if fromErr != nil || toErr != nil || from < 0 || to < from {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "from and to must be ordered non-negative Unix timestamps"})
+				return
+			}
+			if query.Has("after_id") || query.Get("cursor") != "" {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "CSV downloads use from and to instead of cursor or after_id"})
+				return
+			}
+		}
 		var err error
 		updateMode := query.Has("after_id")
 		afterID := int64(0)
@@ -455,6 +490,17 @@ func HandleTripLocations(st TripTrailStore) http.HandlerFunc {
 		}
 		if trip == nil {
 			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+			return
+		}
+
+		if csvDownload {
+			points, err := st.ListTripLocationExport(r.Context(), id, from, to, limit+1)
+			if err != nil {
+				slog.Error("failed to get trip location export", "trip_id", id, "error", err)
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				return
+			}
+			writeCSV(w, trip.VehicleID, points[:min(limit, len(points))], len(points) > limit)
 			return
 		}
 

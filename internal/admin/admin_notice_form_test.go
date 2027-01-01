@@ -77,6 +77,8 @@ func TestNoticeFormMessage(t *testing.T) {
 		{"ends_at", "ends_at has already passed", "The end has already passed."},
 		{"starts_at", "starts_at must not be before 1970-01-01", "The start must not be before 1970-01-01."},
 		{"starts_at", "starts_at is not a date and time", "The start is not a date and time."},
+		{"starts_at", "starts_at does not occur on that date", "The start does not occur on that date."},
+		{"ends_at", "ends_at does not occur on that date", "The end does not occur on that date."},
 		{"targets", "route R9 is not in the schedule", "Route R9 is not in the schedule."},
 		{"targets", "a notice covers the whole network, or at least one route or stop", "A notice covers the whole network, or at least one route or stop."},
 	}
@@ -146,6 +148,33 @@ func TestNoticeFormData_Draft(t *testing.T) {
 			assert.Equal(t, tc.field, refused.Field)
 		})
 	}
+
+	t.Run("spring-forward DST gap rejects nonexistent times and keeps adjacent valid hours", func(t *testing.T) {
+		la, err := time.LoadLocation("America/Los_Angeles")
+		require.NoError(t, err)
+		march1 := time.Date(2026, 3, 1, 12, 0, 0, 0, la)
+
+		gapStart := base
+		gapStart.Network, gapStart.Open, gapStart.StartsAt = true, true, "2026-03-08T02:30"
+		_, err = gapStart.draft(la, march1)
+		var refused *notices.FieldError
+		require.ErrorAs(t, err, &refused)
+		assert.Equal(t, "starts_at", refused.Field)
+
+		gapEnd := base
+		gapEnd.Network, gapEnd.StartsAt, gapEnd.EndsAt = true, "2026-03-08T01:30", "2026-03-08T02:30"
+		_, err = gapEnd.draft(la, march1)
+		require.ErrorAs(t, err, &refused)
+		assert.Equal(t, "ends_at", refused.Field)
+
+		valid := base
+		valid.Network, valid.StartsAt, valid.EndsAt = true, "2026-03-08T01:30", "2026-03-08T03:30"
+		d, err := valid.draft(la, march1)
+		require.NoError(t, err)
+		assert.True(t, time.Date(2026, 3, 8, 1, 30, 0, 0, la).Equal(d.StartsAt), d.StartsAt)
+		require.NotNil(t, d.EndsAt)
+		assert.True(t, time.Date(2026, 3, 8, 3, 30, 0, 0, la).Equal(*d.EndsAt), d.EndsAt)
+	})
 }
 
 // TestNoticeFormTargets: a stop one route calls at is one choice, and a stop
@@ -768,4 +797,37 @@ func TestNoticesPage_MarksTheNoticeJustWritten(t *testing.T) {
 	for _, path := range []string{"/admin/notices", "/admin/notices?written=abc", "/admin/notices?written=9"} {
 		assert.NotContains(t, getAdminPage(t, mux, path), "tone-in", path)
 	}
+}
+
+func TestNoticeForm_PostsAndReusesLocalizedText(t *testing.T) {
+	st := &fakeNoticeStore{}
+	mux, board := noticesSite(t, st)
+	form := aNoticeForm()
+	form.Set("language", "en")
+	form["translation_language"] = []string{"", "es-mx", ""}
+	form["translation_header"] = []string{"", "Desvío de la ruta 1", ""}
+	form["translation_description"] = []string{"", "Suba en la parada ST1.", ""}
+
+	newPage := getAdminPage(t, mux, "/admin/notices/new")
+	assert.Contains(t, newPage, "Notice languages")
+	assert.Contains(t, newPage, `name="translation_language"`)
+	resp := postNoticeForm(t, mux, "/admin/notices", form)
+	require.Equal(t, http.StatusSeeOther, resp.Code, resp.Body.String())
+	posted := board.Snapshot(time.Now()).Postings
+	require.Len(t, posted, 1)
+	created := posted[0].Notice
+	st.kept = append(st.kept, created)
+	id := strconv.FormatInt(created.ID, 10)
+	for _, path := range []string{"/admin/notices/" + id + "/edit", "/admin/notices/new?from=" + id} {
+		page := getAdminPage(t, mux, path)
+		assert.Contains(t, page, `name="language" value="en"`)
+		assert.Contains(t, page, `name="translation_language" value="es-MX"`)
+		assert.Contains(t, page, `name="translation_header" value="Desvío de la ruta 1"`)
+		assert.Contains(t, page, "Suba en la parada ST1.")
+	}
+
+	form["translation_language"][1] = "en"
+	refusal := postNoticeForm(t, mux, "/admin/notices", form)
+	assert.Equal(t, http.StatusUnprocessableEntity, refusal.Code)
+	assert.Contains(t, refusal.Body.String(), "The language en is already used.")
 }

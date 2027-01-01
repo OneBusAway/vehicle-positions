@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import org.onebusaway.vehicletracker.data.api.LocationReportDto
 import org.onebusaway.vehicletracker.data.map.MapFileSource
 import org.onebusaway.vehicletracker.data.map.MapFileState
 import org.onebusaway.vehicletracker.engine.TripGeometry
@@ -195,7 +196,12 @@ class FakeTripStateStore : TripStateStore {
     }
     override val unconfirmedEnds = unconfirmedEndsState
     override val recentRoutes = routesState
-    override suspend fun saveActiveTrip(trip: ActiveTrip) { tripState.value = trip }
+    /** A saved trip starts with no marks and no count, even one with the id of the trip before, as in [DataStoreTripStateStore]. */
+    override suspend fun saveActiveTrip(trip: ActiveTrip) {
+        tripState.value = trip
+        marksState = null
+        sentState = null
+    }
     override suspend fun clearActiveTrip() { tripState.value = null }
 
     /** Writes only to the trip that is still active, as [DataStoreTripStateStore] does. */
@@ -223,14 +229,15 @@ class FakeTripStateStore : TripStateStore {
     /** Keeps the end under the trip's own driver and server, as [DataStoreTripStateStore] does. */
     override suspend fun endActiveTripLocally(signedInDriverId: String?) {
         tripState.value?.let { trip ->
-            if (unconfirmedEndsState.value.none { it.tripDbId == trip.tripDbId }) {
-                unconfirmedEndsState.value += UnconfirmedEnd(trip.tripDbId, trip.driverId ?: signedInDriverId, serverUrl = trip.serverUrl)
+            val end = UnconfirmedEnd(trip.tripDbId, trip.driverId ?: signedInDriverId, serverUrl = trip.serverUrl)
+            if (unconfirmedEndsState.value.none { it.sameTrip(end) }) {
+                unconfirmedEndsState.value += end
             }
         }
         tripState.value = null
     }
-    override suspend fun clearUnconfirmedEnd(tripDbId: Long) {
-        unconfirmedEndsState.value = unconfirmedEndsState.value.filter { it.tripDbId != tripDbId }
+    override suspend fun clearUnconfirmedEnd(end: UnconfirmedEnd) {
+        unconfirmedEndsState.value = unconfirmedEndsState.value.filterNot { it.sameTrip(end) }
     }
     override suspend fun addRecentRoute(routeId: String) {
         routesState.value = (listOf(routeId) + routesState.value.filter { it != routeId }).take(5)
@@ -253,7 +260,7 @@ class FakeVehiclePrefsStore : VehiclePrefsStore {
 
 class FakeTripGeometryStore : TripGeometryStore {
     var stored: TripGeometry? = null
-    override suspend fun save(geometry: TripGeometry) { stored = geometry }
+    override suspend fun save(geometry: TripGeometry, trip: ActiveTrip?) { stored = geometry }
     override suspend fun load() = stored
     override suspend fun clear() { stored = null }
 }
@@ -292,6 +299,12 @@ class FakeOfflineFixQueue : OfflineFixQueue {
         publish()
     }
     override suspend fun oldest(max: Int) = queued.take(max)
+    override suspend fun oldestForUpload(max: Int, account: String, nowEpochSec: Long): List<LocationReportDto>? {
+        if (owner != account) return null
+        queued.removeAll { tooOldToUpload(it.timestamp, nowEpochSec) }
+        publish()
+        return queued.take(max)
+    }
     override suspend fun remove(fixes: List<org.onebusaway.vehicletracker.data.api.LocationReportDto>) {
         fixes.forEach { if (queued.firstOrNull() == it) queued.removeFirst() }
         publish()

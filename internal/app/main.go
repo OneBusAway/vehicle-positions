@@ -19,6 +19,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/admin"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/arrivals"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
@@ -49,6 +50,7 @@ type appStore interface {
 	store.OwnPasswordChanger
 	store.UserRoleCounter
 	store.VehicleManager
+	store.VehicleIdentityLister
 	store.VehiclePager
 	store.VehicleInfoUpdater
 	store.VehicleActivator
@@ -59,6 +61,7 @@ type appStore interface {
 	store.AssignmentDeleter
 	store.AssignmentListerByUser
 	store.AssignmentListerByVehicle
+	store.AssignmentRosterLister
 	store.CSVImporter
 	store.TripStarter
 	store.TripEnder
@@ -67,6 +70,7 @@ type appStore interface {
 	store.TripSummaryGetter
 	store.TripLocationLister
 	store.TripLocationPageLister
+	store.TripAlertLister
 	store.ActiveTripsByVehicleLister
 	api.HealthChecker
 	store.LocationHistoryLister
@@ -79,6 +83,7 @@ type appStore interface {
 	store.RidePointRecorder
 	store.RideFinisher
 	store.RideLister
+	store.RideHistorySearcher
 	store.RideDayCounter
 	store.RiderStatsReader
 	store.RidePointPruner
@@ -86,8 +91,10 @@ type appStore interface {
 	store.APIKeyManager
 	store.APIKeyCounter
 	store.NoticeReader
+	store.EndedNoticeSearcher
 	notices.Writer
 	store.TokenRevoker
+	store.RiderTokenRevoker
 	store.TokenChecker
 	store.RefreshTokenCreator
 	store.RefreshTokenGetter
@@ -112,22 +119,24 @@ type serverStore struct {
 
 type serverStoreWithRetention struct {
 	serverStore
-	retention api.RetentionStatsProvider
+	workerMetrics
 }
 
-func (s serverStoreWithRetention) RetentionStats() retention.RetentionStats {
-	if s.retention != nil {
-		return s.retention.RetentionStats()
-	}
-	return retention.RetentionStats{}
+type workerMetrics struct {
+	*retention.Registry
+	learner *arrivals.Learner
 }
 
-// newMux finds the pool and pruner metrics by asking the store for these
-// interfaces, so a wrapper that lost them would drop their series from
-// /metrics and still build. These make it fail to build instead.
+func (m workerMetrics) ArrivalReloadStats() *arrivals.ReloadStats {
+	return m.learner.ReloadStats()
+}
+
+// These interfaces are optional at route setup, so ensure the production
+// wrapper keeps exposing the metrics sources to the handler.
 var (
-	_ api.DatabasePoolStatsProvider = serverStoreWithRetention{}
-	_ api.RetentionStatsProvider    = serverStoreWithRetention{}
+	_ api.DatabasePoolStatsProvider  = serverStoreWithRetention{}
+	_ api.RetentionStatsProvider     = serverStoreWithRetention{}
+	_ api.ArrivalReloadStatsProvider = serverStoreWithRetention{}
 )
 
 // newMux wires all application routes and returns the configured ServeMux.
@@ -138,6 +147,17 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	startTime time.Time, loginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, trustProxy, feedAuthEnabled bool,
 	metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher,
 	reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, board *notices.Board) *http.ServeMux {
+	return newMuxWithAlertClock(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, trustProxy, feedAuthEnabled,
+		metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board, time.Now)
+}
+
+func newMuxWithAlertClock(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs,
+	startTime time.Time, loginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, trustProxy, feedAuthEnabled bool,
+	metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher,
+	reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, board *notices.Board, alertNow func() time.Time) *http.ServeMux {
+	if alertNow == nil {
+		alertNow = time.Now
+	}
 	mux := http.NewServeMux()
 
 	authMiddleware := auth.RequireAuth(jwtSecret, store)
@@ -186,7 +206,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	mux.Handle("GET /api/v1/admin/reports/service", authMiddleware(adminMiddleware(api.HandleServiceReport(reports))))
 	mux.Handle("GET /api/v1/admin/reports/drivers", authMiddleware(adminMiddleware(api.HandleDriverReport(reports))))
 	mux.Handle("GET /api/v1/admin/health", authMiddleware(adminMiddleware(feedhealth.HandleFeedHealth(health))))
-	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(api.HandleListAuditEntries(store))))
+	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(api.HandleListAuditEntries(store, reports.Index))))
 	mux.Handle("GET /api/v1/admin/notices", authMiddleware(adminMiddleware(api.HandleListNotices(store, board))))
 	mux.Handle("GET /api/v1/admin/notices/{id}", authMiddleware(adminMiddleware(api.HandleGetNotice(store, board))))
 	mux.Handle("POST /api/v1/admin/notices", authMiddleware(adminMiddleware(api.HandleCreateNotice(store, board))))
@@ -199,13 +219,14 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	if metricsToken != "" {
 		poolStats, _ := store.(api.DatabasePoolStatsProvider)
 		retentionStats, _ := store.(api.RetentionStatsProvider)
-		mux.Handle("GET /metrics", api.RequireMetricsToken(metricsToken, trustProxy)(api.HandleMetrics(catalog, alerts, health, poolStats, retentionStats)))
+		arrivalStats, _ := store.(api.ArrivalReloadStatsProvider)
+		mux.Handle("GET /metrics", api.RequireMetricsToken(metricsToken, trustProxy)(api.HandleMetrics(catalog, alerts, health, poolStats, retentionStats, arrivalStats)))
 	}
 
 	// The driver app's own routes. A viewer may read the admin but not drive,
 	// so these refuse one; everything else a viewer signs in for is behind
 	// adminMiddleware, which lets it read and refuses its writes.
-	mux.Handle("POST /api/v1/locations", countReports(reportMiddleware(api.HandlePostLocation(alertFeed{LocationStore: store, alerts: alerts}, tracker, rateLimiter))))
+	mux.Handle("POST /api/v1/locations", countReports(reportMiddleware(api.HandlePostLocation(alertFeed{LocationStore: store, alerts: alerts, now: alertNow}, tracker, rateLimiter))))
 	// Built here rather than passed in like the others: it lives as long as the mux, and nothing
 	// else needs to reach it.
 	historyLimiter := auth.NewKeyedRateLimiter(api.HistoryUploadInterval, api.HistoryUploadBurst, false)
@@ -244,7 +265,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	mux.Handle("GET /api/v1/admin/rider/status", authMiddleware(adminMiddleware(api.HandleRiderAdminStatus(riderStatus))))
 	mux.Handle("GET /api/v1/admin/rider/rides", authMiddleware(adminMiddleware(api.HandleRiderAdminRides(store))))
 	if riderSvc != nil {
-		api.RegisterRiderRoutes(mux, riderSvc, store)
+		api.RegisterRiderRoutes(mux, riderSvc, store, store)
 	}
 
 	// The GTFS catalog is served whether or not rider mode is on. newMux
@@ -493,7 +514,10 @@ func Main() {
 		defer webhookPruner.Stop()
 	}
 
-	retentionRegistry := retention.NewRegistry(locationPruner, auditPruner, tokenPruner, webhookPruner)
+	webhookAttemptPruner := retention.StartAlertWebhookAttemptRetention(store)
+	if webhookAttemptPruner != nil {
+		defer webhookAttemptPruner.Stop()
+	}
 
 	riderCfg := riderConfigFromEnv()
 	// The driver catalog serves the schedule, and rider mode verifies against
@@ -515,11 +539,15 @@ func Main() {
 		riderSvc = rt.svc
 	}
 	catalog := api.NewGTFSCatalog(schedule.Index, riderCfg.Thresholds)
-	predictArrivals, stopLearning := startArrivalLearning(store, schedule.Index, riderCfg.Thresholds.MaxShapeDistance)
-	defer stopLearning()
+	learner := startArrivalLearning(store, schedule.Index, riderCfg.Thresholds.MaxShapeDistance)
+	defer learner.Stop()
+	retentionRegistry := workerMetrics{
+		Registry: retention.NewRegistry(locationPruner, auditPruner, tokenPruner, webhookPruner, webhookAttemptPruner),
+		learner:  learner,
+	}
 	// Driver vehicles are placed on their trips against the same schedule, and
 	// called off route at the same distance the catalog gives the driver apps.
-	tracker.SetTripLocator(tripLocator(schedule.Index, riderCfg.Thresholds.MaxShapeDistance, predictArrivals))
+	tracker.SetTripLocator(tripLocator(schedule.Index, riderCfg.Thresholds.MaxShapeDistance, learner.Predictor()))
 	reports := reporting.NewServiceReporter(store, schedule.Index, reporting.ReportSettings{
 		OnTimeEarly:      config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_EARLY", reporting.DefaultReportOnTimeEarly),
 		OnTimeLate:       config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_LATE", reporting.DefaultReportOnTimeLate),
@@ -584,13 +612,14 @@ func Main() {
 	startTime := time.Now()
 	// Counted from here, so the counts and the uptime start together.
 	health := feedhealth.NewFeedHealth(time.Now)
-	// Deferred after the store's Close, so it runs first: the hour in
-	// progress is saved once the server below has stopped taking requests.
+	// Saves changes to the hour in progress every minute. Stop is deferred
+	// after the store's Close, so it runs first and saves what is left once
+	// the server below has stopped taking requests.
 	healthHours := feedhealth.StartHealthHours(ctx, health, store, time.Minute)
 	defer healthHours.Stop()
 
 	handler, err := newHandler(serverStoreWithRetention{serverStore{store, failedSignIns}, retentionRegistry}, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,
-		admin.AdminUIConfig{Enabled: admin.AdminUIEnabled(), TrustProxy: httpx.TrustProxyHeaders(), StalenessThreshold: maxAge, RiderStopURL: riderStopURL}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board)
+		admin.AdminUIConfig{Enabled: admin.AdminUIEnabled(), TrustProxy: httpx.TrustProxyHeaders(), StalenessThreshold: maxAge, RiderStopURL: riderStopURL, ScheduleRefresh: schedule.RefreshStatus}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board)
 	if err != nil {
 		slog.Error("failed to build handler", "error", err)
 		os.Exit(1)

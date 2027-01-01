@@ -379,11 +379,25 @@ Two consequences worth knowing:
 - `-interval` now has to be 5 s or slower, but it no longer has to grow with
   `-vehicles`. The simulator warns at startup if the interval is too fast.
 
+Use `-route R2` to keep the simulated vehicles on one GTFS route. Repeat the
+flag to spread the vehicles across a specific set of routes in the order
+given. Supply route IDs from the server's catalog. An unavailable ID stops
+the run before it creates any simulated driver accounts.
+
 Custom example:
 
 ```bash
 go run ./cmd/simulator -url http://localhost:8080 -vehicles 5 -interval 6s -duration 2m
 ```
+
+Exercise a driver coming back into coverage with
+`go run ./cmd/simulator -vehicles 1 -offline-reports 3 -interval 10s -duration 2m`.
+After each trip's first live fix, the simulator keeps the next three reports
+locally with their original timestamps. It resumes live reporting and uploads
+the kept fixes to the history endpoint, so they fill the gap in replay.
+It drains any pending fixes before ending a trip, including at shutdown.
+Choose between 1 and 500 fixes per outage. A failed or partial upload fails
+the scenario.
 
 For how the server held up with 50, 100 and 200 simulated vehicles, and how to
 repeat that run, see [load-test.md](load-test.md).
@@ -513,6 +527,8 @@ all 1 rides ended as expected
 
 The process exits 1 if any ride ends with a reason other than `-expect-end`,
 and 2 if the invocation itself is wrong (an unknown `-expect-end` reason, say).
+A server response saying the ride has already ended leaves its outcome
+unconfirmed and fails the expectation check.
 
 Corroboration flaps while the driver is parked — you will see it move between
 `corroborated`, `none` and `unavailable` as the rider walks past `bus-1` and
@@ -687,7 +703,7 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/v1/gtfs/tri
   - verify Postgres container is healthy (`docker compose ps`)
 - `address already in use` for `0.0.0.0:5432` when running `make up`:
   - another local Postgres is using port `5432`
-  - stop that service, or update [docker-compose.yml](docker-compose.yml) to map a different host port and adjust `DATABASE_URL` accordingly
+  - stop that service, or update [docker-compose.yml](../docker-compose.yml) to map a different host port and adjust `DATABASE_URL` accordingly
 - `401` from the feed:
   - `FEED_AUTH_ENABLED=true` requires an `X-API-Key` header; the seeded dev key is `local-dev-feed-key`
   - `inactive API key` means the key exists but was revoked — mint a new one via `POST /api/v1/admin/api-keys`

@@ -233,4 +233,23 @@ import Testing
         try await queue.add(report(at: 1001), for: ana)
         #expect(try await timestamps(queue, for: ana) == [1001])
     }
+
+    /// Uploads can run after the app restarts, so each entry remembers which
+    /// trip recorded it alongside older lines written without a trip id.
+    @Test func aQueuedFixKeepsItsTripThroughARelaunch() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let queue = OfflineFixQueue(directory: directory)
+        var full = report(at: 1001)
+        full.routeID = "R1"
+        full.startDate = "20260902"
+        full.occupancyStatus = .full
+        try await queue.add(full, for: ana, serverTripID: 7)
+        try await queue.add(report(at: 1002), for: ana)
+
+        let reopened = OfflineFixQueue(directory: directory)
+        let entries = try await reopened.oldestEntries(10, for: ana)
+        #expect(entries == [OfflineFixQueue.Entry(full, serverTripID: 7),
+                            OfflineFixQueue.Entry(report(at: 1002), serverTripID: nil)])
+        #expect(try await reopened.oldest(10, for: ana) == [full, report(at: 1002)])
+    }
 }

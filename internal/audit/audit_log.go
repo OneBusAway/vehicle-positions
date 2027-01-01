@@ -44,6 +44,7 @@ const (
 	AuditSignInFail = "sign_in_failed"
 	AuditRetry      = "retry"
 	AuditRetryAll   = "retry_all"
+	AuditTest       = "test"
 )
 
 // The ways an account signs in and out, as a session row's via names them:
@@ -90,6 +91,13 @@ type SessionAudit struct {
 	Via string `json:"via"`
 }
 
+// WebhookTestAudit records only the outcome of a manual test webhook post:
+// never the URL, secret, or body.
+type WebhookTestAudit struct {
+	Status string `json:"status,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
 // NoticeAudit is a rider notice: every field an admin sets, so no edit goes
 // unrecorded, with what it covers as one line and its times as RFC 3339
 // text. A notice with no link, no end, or not ended by hand leaves that
@@ -104,6 +112,9 @@ type NoticeAudit struct {
 	StartsAt    string `json:"starts_at"`
 	EndsAt      string `json:"ends_at,omitempty"`
 	EndedAt     string `json:"ended_at,omitempty"`
+
+	Language     string `json:"language,omitempty"`
+	Translations string `json:"translations,omitempty"`
 }
 
 // AuditActor is who a row is recorded against: the signed-in admin, or the
@@ -204,15 +215,18 @@ type AuditEntry struct {
 	AccountName string
 }
 
-// AuditFilter narrows the audit log to one kind of object, one object of
-// that kind, or what one account did. An empty field, or a nil ActorID,
-// leaves the log unfiltered by it.
+// AuditFilter narrows the audit log by object, actor, or an inclusive range
+// of calendar dates. Timezone specifies the clock used for dates and defaults
+// to UTC. Empty fields leave their filters unset.
 type AuditFilter struct {
-	ObjectType string
-	ObjectID   string
-	ActorID    *int64
-	Limit      int
-	Offset     int
+	ObjectType  string
+	ObjectID    string
+	ActorID     *int64
+	FromDate    *time.Time
+	ThroughDate *time.Time
+	Timezone    string
+	Limit       int
+	Offset      int
 }
 
 // AuditLogLister reads the audit log, newest first.

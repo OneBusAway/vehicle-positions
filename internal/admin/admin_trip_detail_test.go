@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -433,7 +435,7 @@ func csvWindow(t *testing.T, part tripCSVPart) (from, to int64) {
 	t.Helper()
 	u, err := url.Parse(part.URL)
 	require.NoError(t, err)
-	assert.Equal(t, "/api/v1/admin/vehicles/bus-1/locations", u.Path)
+	assert.Equal(t, "/api/v1/admin/trips/1/locations", u.Path)
 	q := u.Query()
 	assert.Equal(t, "csv", q.Get("format"))
 	assert.Equal(t, strconv.Itoa(api.MaxHistoryLimit), q.Get("limit"))
@@ -455,7 +457,7 @@ func TestTripCSVParts(t *testing.T) {
 	}
 
 	t.Run("one part", func(t *testing.T) {
-		parts := tripCSVParts("bus-1", every(3, func(i int) int64 { return start + int64(5*i) }), time.UTC)
+		parts := tripCSVParts(1, every(3, func(i int) int64 { return start + int64(5*i) }), time.UTC)
 		require.Len(t, parts, 1)
 		from, to := csvWindow(t, parts[0])
 		assert.Equal(t, start, from)
@@ -464,7 +466,7 @@ func TestTripCSVParts(t *testing.T) {
 	})
 
 	t.Run("no reports", func(t *testing.T) {
-		assert.Empty(t, tripCSVParts("bus-1", nil, time.UTC))
+		assert.Empty(t, tripCSVParts(1, nil, time.UTC))
 	})
 
 	// No phone sends 1,500 reports in one second, but if one did, the windows
@@ -475,7 +477,7 @@ func TestTripCSVParts(t *testing.T) {
 		points = append(points, every(1500, func(int) int64 { return start + 10 })...)
 		points = append(points, every(5, func(i int) int64 { return start + 11 + int64(i) })...)
 
-		parts := tripCSVParts("bus-1", points, time.UTC)
+		parts := tripCSVParts(1, points, time.UTC)
 		require.Len(t, parts, 3)
 		var windows [][2]int64
 		for _, part := range parts {
@@ -510,7 +512,7 @@ func TestTripCSVParts(t *testing.T) {
 		}), 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			parts := tripCSVParts("bus-1", tc.points, time.UTC)
+			parts := tripCSVParts(1, tc.points, time.UTC)
 			require.Len(t, parts, tc.wantParts)
 			seen := 0
 			var prevTo int64
@@ -554,6 +556,9 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	trip.EndTime = &end
 	mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, r)
 
+	la, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
+
 	body := getAdminPage(t, mux, "/admin/trips/1")
 	assert.Contains(t, body, "Straight to North. Times are America/Los_Angeles time.")
 	assert.Contains(t, body, "Bus T1")
@@ -561,7 +566,7 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	assert.Contains(t, body, "Driver T1")
 	assert.Contains(t, body, `<p class="card-note">Scheduled 08:00 to 08:10. First stop <span class="pill pill-ok">On time</span> <span class="muted">&#43;0:06</span>, last stop <span class="pill pill-ok">On time</span> <span class="muted">-0:16</span>.</p>`, "the Stops card says the scheduled times and how the trip left the first stop and reached the last")
 	assert.Contains(t, body, `style="background-color: #0077C0; color: #FFFFFF"`, "the route badge in its colours")
-	assert.Contains(t, body, `<dt>Started</dt><dd>07:57 <span class="muted" style="font-weight:400">2 Sep</span></dd>`)
+	assert.Contains(t, body, `<dt>Started</dt><dd>07:57 <span class="muted" style="font-weight:400">`+formatDay(trip.StartTime, la, time.Now())+`</span></dd>`)
 	assert.Contains(t, body, `<dt>Ended</dt><dd>08:12 `)
 	assert.Contains(t, body, "<dd>15 min</dd>")
 	assert.Contains(t, body, "<dt>Stops on time</dt><dd>3 of 3 passed</dd>")
@@ -569,11 +574,13 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	assert.Contains(t, body, `<span class="pill pill-ok">On time</span> <span class="muted">&#43;3:16</span>`, "inside the window a stop is on time, with the difference beside it")
 	assert.NotContains(t, body, "3:16 late", "a green pill never says late")
 	assert.Contains(t, body, `data-passed="`+strconv.FormatInt(reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 8, 16)).Unix(), 10)+`" data-stop="Stop ST2"`, "the timeline places a stop by when it was passed")
+	assert.True(t, strings.Contains(body, `data-replay-stop="2"`), "the passed stop has a replay action")
 	assert.Contains(t, body, "No gap of over 5 min between reports.")
+	assert.Contains(t, body, `id="trip-alerts"`, "trip replay has a region for recorded alerts")
 	assert.NotContains(t, body, `action="/admin/trips/1/end"`, "a finished trip can't be ended")
 	assert.NotContains(t, body, "New reports are added")
 
-	parts := tripCSVParts(trip.VehicleID, points, ix.Timezone())
+	parts := tripCSVParts(trip.ID, points, ix.Timezone())
 	require.Len(t, parts, 1)
 	assert.Contains(t, body, `href="`+html.EscapeString(parts[0].URL)+`"`)
 	assert.Contains(t, body, "Download CSV")
@@ -586,6 +593,50 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	assert.False(t, data.Active)
 	assert.Len(t, data.Stops, 3)
 	assert.Equal(t, "Stop ST1", data.Stops[0].Name)
+}
+
+type fakeTripAlerts struct {
+	mu        sync.Mutex
+	rows      []store.RaisedAlert
+	tripID    int64
+	startedAt time.Time
+	endedAt   time.Time
+}
+
+func (f *fakeTripAlerts) ListTripAlerts(_ context.Context, id int64, startedAt, endedAt time.Time) ([]store.RaisedAlert, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tripID, f.startedAt, f.endedAt = id, startedAt, endedAt
+	return f.rows, nil
+}
+
+func TestTripDetailPage_ShowsAlertsRecordedOnTheTrip(t *testing.T) {
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	trip, points := fixtureTrip(t, ix, 1)
+	end := trip.StartTime.Add(15 * time.Minute)
+	trip.EndTime = &end
+	clear := trip.StartTime.Add(9 * time.Minute)
+	alerts := &fakeTripAlerts{rows: []store.RaisedAlert{
+		{Kind: alerting.AlertOffRoute, RaisedAt: trip.StartTime.Add(4 * time.Minute), ClearedAt: &clear},
+		{Kind: alerting.AlertQuiet, RaisedAt: trip.StartTime.Add(12 * time.Minute)},
+	}}
+	ui := newTestAdminUI(t)
+	ui.tripTrails = &apitest.FakeTripTrailStore{Trip: &trip, Points: points}
+	ui.reports, ui.tripAlerts = r, alerts
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	body := getAdminPage(t, mux, "/admin/trips/1")
+	assert.Equal(t, trip.ID, alerts.tripID)
+	assert.Equal(t, trip.StartTime, alerts.startedAt)
+	assert.Equal(t, end, alerts.endedAt)
+	assert.Contains(t, body, `<h3 id="trip-alerts-h">Recorded alerts</h3>`)
+	assert.Contains(t, body, "Off route")
+	assert.Contains(t, body, "08:01:00")
+	assert.Contains(t, body, "08:06:00")
+	assert.Contains(t, body, `data-label="Lasted">5 min`)
+	assert.Contains(t, body, "Gone quiet")
+	assert.Contains(t, body, `data-label="Cleared"><span class="muted">Open</span>`)
 }
 
 func TestTripDetailPage_ActiveTrip(t *testing.T) {
@@ -697,7 +748,7 @@ func TestTripCSVPartsFromCounts_SameSecondAndOverflow(t *testing.T) {
 		}
 		counts = append(counts, store.TripTimestampCount{Timestamp: int64(1000 + api.MaxHistoryLimit - 1), Count: 3})
 
-		parts := tripCSVPartsFromCounts("bus-1", counts, time.UTC)
+		parts := tripCSVPartsFromCounts(1, counts, time.UTC)
 		require.Len(t, parts, 2)
 		assert.Contains(t, parts[0].URL, "from=1000")
 		assert.Contains(t, parts[0].URL, fmt.Sprintf("to=%d", 1000+api.MaxHistoryLimit-2))
@@ -711,7 +762,7 @@ func TestTripCSVPartsFromCounts_SameSecondAndOverflow(t *testing.T) {
 			{Timestamp: 2001, Count: 5},
 		}
 
-		parts := tripCSVPartsFromCounts("bus-1", counts, time.UTC)
+		parts := tripCSVPartsFromCounts(1, counts, time.UTC)
 		require.Len(t, parts, 2)
 		assert.Contains(t, parts[0].URL, "from=2000")
 		assert.Contains(t, parts[0].URL, "to=2000")

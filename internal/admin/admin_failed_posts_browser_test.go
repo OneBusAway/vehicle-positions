@@ -16,7 +16,7 @@ import (
 )
 
 // TestAlertsPage_AFailedPostKeepsToItsColumns: in the table of failed webhook
-// posts, every value is under its own heading and Retry is under Action.
+// posts, every value is under its own heading and Retry is under Actions.
 func TestAlertsPage_AFailedPostKeepsToItsColumns(t *testing.T) {
 	b := admintest.OpenBrowser(t)
 	ui := newTestAdminUI(t)
@@ -47,5 +47,5 @@ func TestAlertsPage_AFailedPostKeepsToItsColumns(t *testing.T) {
 		return [...row.cells].map((cell) => { const x = cell.getBoundingClientRect().left + 1;
 			const head = heads.find((h) => { const r = h.getBoundingClientRect(); return r.left <= x && x < r.right; });
 			return head ? head.textContent.trim() : ""; }); })()`, &headings)
-	assert.Equal(t, []string{"Alert", "Attempts", "Error", "Queued", "Action"}, headings)
+	assert.Equal(t, []string{"Alert", "Status", "Attempts", "Error", "When", "Actions"}, headings)
 }

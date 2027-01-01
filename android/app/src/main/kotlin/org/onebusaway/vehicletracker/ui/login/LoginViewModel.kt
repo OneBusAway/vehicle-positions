@@ -23,7 +23,6 @@ import org.onebusaway.vehicletracker.data.ServerSetup
 import org.onebusaway.vehicletracker.data.SessionStore
 import org.onebusaway.vehicletracker.data.TripGeometryStore
 import org.onebusaway.vehicletracker.data.TripStateStore
-import org.onebusaway.vehicletracker.data.loadFor
 import org.onebusaway.vehicletracker.di.DefaultServerUrl
 import org.onebusaway.vehicletracker.ui.ARG_SIGN_IN_AGAIN
 import org.onebusaway.vehicletracker.ui.routes.RouteBadgeModel

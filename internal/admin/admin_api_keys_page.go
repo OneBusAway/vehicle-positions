@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -149,7 +150,7 @@ func (ui *AdminUI) apiKeyCreate(w http.ResponseWriter, r *http.Request) {
 		ui.renderAPIKeys(w, r, http.StatusBadRequest, list, 1, apiKeyForm{Error: "Invalid form submission."})
 		return
 	}
-	req := api.CreateAPIKeyRequest{Name: r.PostFormValue("name")}
+	req := api.CreateAPIKeyRequest{Name: strings.TrimSpace(r.PostFormValue("name"))}
 	if err := req.Validate(); err != nil {
 		ui.renderAPIKeys(w, r, http.StatusUnprocessableEntity, list, 1, apiKeyForm{Name: req.Name, Error: err.Error()})
 		return

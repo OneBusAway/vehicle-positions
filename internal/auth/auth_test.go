@@ -16,6 +16,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/golang-jwt/jwt/v5"
@@ -270,7 +271,7 @@ func TestHandleLogin_DecodesLikeTheOtherEndpoints(t *testing.T) {
 		{"a second object", "application/json", valid + `{}`, http.StatusBadRequest, "invalid JSON: request body must contain a single JSON object and no trailing data"},
 		{"no Content-Type", "", valid, http.StatusUnsupportedMediaType, "Content-Type must be application/json"},
 		{"a form", "application/x-www-form-urlencoded", valid, http.StatusUnsupportedMediaType, "Content-Type must be application/json"},
-		{"a body over 1 KiB", "application/json", `{"email":"driver@test.com","password":"` + strings.Repeat("p", 1<<10) + `"}`, http.StatusRequestEntityTooLarge, "request body too large"},
+		{"a body over 8 KiB", "application/json", `{"email":"driver@test.com","password":"` + strings.Repeat("p", 8<<10) + `"}`, http.StatusRequestEntityTooLarge, "request body too large"},
 		{"JSON with a charset", "application/json; charset=utf-8", valid, http.StatusOK, ""},
 	}
 	for _, tc := range tests {
@@ -288,6 +289,27 @@ func TestHandleLogin_DecodesLikeTheOtherEndpoints(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestHandleLogin_LongestEmailFits: the longest email a user can be saved with
+// can sign in, with the longest password and every character of the email in
+// the longest form JSON has.
+func TestHandleLogin_LongestEmailFits(t *testing.T) {
+	const domain = "@example.com"
+	local := httpx.MaxFieldLength - len(domain)
+	password := strings.Repeat("p", 72)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	require.NoError(t, err)
+	users := &authtest.MockUserStore{User: &model.User{ID: 1, Email: strings.Repeat("🚌", local) + domain, PasswordHash: string(hash), Role: "driver", Active: true}}
+	handler := auth.HandleLogin(users, authtest.NewFakeRefreshTokens(), noFailedSignIns{}, authtest.TestSecret, authtest.TestTTLs, nil, false)
+
+	body := `{"email":"` + strings.Repeat(`\ud83d\ude8c`, local) + domain + `","password":"` + password + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
 
 func TestRequireAuth_MissingHeader(t *testing.T) {
@@ -691,21 +713,47 @@ func TestRequireAuth_AllowsUnrevokedToken(t *testing.T) {
 	assert.True(t, reached, "the downstream handler must run")
 }
 
-// TestRequireRider_AcceptsTokenWithoutJti: rider tokens carry no jti by
-// design, so the staff rule above must not lock riders out.
-func TestRequireRider_AcceptsTokenWithoutJti(t *testing.T) {
-	tok, err := auth.GenerateRiderJWT("rider-1", authtest.TestSecret, time.Hour)
+func TestRequireRider_RejectsTokenWithoutJti(t *testing.T) {
+	claims := jwt.MapClaims{
+		"sub":  "rider-1",
+		"role": model.RoleRider,
+		"exp":  time.Now().Add(time.Hour).Unix(),
+		"iat":  time.Now().Unix(),
+		"iss":  "vehicle-positions-api",
+	}
+	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(authtest.TestSecret)
 	require.NoError(t, err)
-	claims, err := auth.ParseSessionToken(tok, authtest.TestSecret)
-	require.NoError(t, err)
-	require.NotContains(t, claims, "jti", "the exemption only matters while rider tokens have no jti")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/rider/me", nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
 	w := httptest.NewRecorder()
 	auth.RequireRider(authtest.TestSecret, authtest.NewFakeRevocations())(authtest.DummyHandler()).ServeHTTP(w, req)
 
-	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Equal(t, "invalid token", errorBody(t, w))
+}
+
+func TestRequireRider_RejectsRevokedToken(t *testing.T) {
+	tok, err := auth.GenerateRiderJWT("rider-1", authtest.TestSecret, time.Hour)
+	require.NoError(t, err)
+
+	revocations := authtest.NewFakeRevocations()
+	revocations.Revoked[authtest.JtiOf(t, tok)] = struct{}{}
+
+	reached := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/rider/me", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	w := httptest.NewRecorder()
+	auth.RequireRider(authtest.TestSecret, revocations)(next).ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Equal(t, "invalid token", errorBody(t, w))
+	assert.False(t, reached, "the downstream handler must not run")
 }
 
 func TestRequireAuth_CheckerErrorFailsClosed(t *testing.T) {

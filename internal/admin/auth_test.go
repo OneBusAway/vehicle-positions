@@ -52,7 +52,7 @@ func TestRequireAuth_RejectsStaffTokenWithoutJti(t *testing.T) {
 
 			assert.Equal(t, http.StatusUnauthorized, w.Code)
 			assert.Equal(t, "invalid token", apitest.DecodeError(t, w))
-			assert.Contains(t, logs.String(), "rejected staff token without jti")
+			assert.Contains(t, logs.String(), "rejected token without jti")
 		})
 	}
 

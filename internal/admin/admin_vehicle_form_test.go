@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -89,6 +91,58 @@ func TestVehicleText_HeldToItsLengthEverywhere(t *testing.T) {
 			}
 			assert.NoError(t, req.Validate())
 			assert.Empty(t, views[0].Reason)
+		})
+	}
+}
+
+// TestVehicleText_TrimmedEverywhere: the vehicle form and the API save a label
+// and an agency tag without the spaces around them, as the CSV import does, so
+// the agency tag filter finds the vehicle and a blank label leaves its id shown.
+func TestVehicleText_TrimmedEverywhere(t *testing.T) {
+	texts := []struct {
+		name                     string
+		label, agencyTag         string
+		wantLabel, wantAgencyTag string
+	}{
+		{name: "surrounding spaces", label: "  Bus 1 ", agencyTag: "north\t", wantLabel: "Bus 1", wantAgencyTag: "north"},
+		{name: "only spaces", label: "   ", agencyTag: " "},
+		{name: "as long as they may be once trimmed", label: " " + strings.Repeat("l", httpx.MaxFieldLength) + " ", wantLabel: strings.Repeat("l", httpx.MaxFieldLength)},
+	}
+	for _, tt := range texts {
+		form := url.Values{"id": {"bus-1"}, "label": {tt.label}, "agency_tag": {tt.agencyTag}}
+		post := func(t *testing.T, path string, store *fakeVehicleStore) {
+			ui := newTestAdminUI(t)
+			wireFakeVehicleStore(ui, store)
+			mux := http.NewServeMux()
+			RegisterAdminUI(mux, ui)
+			require.Equal(t, http.StatusSeeOther, postAdminForm(t, mux, path, form.Encode()).Code)
+		}
+		saved := func(t *testing.T, store *fakeVehicleStore) {
+			require.Contains(t, store.vehicles, "bus-1")
+			assert.Equal(t, tt.wantLabel, store.vehicles["bus-1"].Label)
+			assert.Equal(t, tt.wantAgencyTag, store.vehicles["bus-1"].AgencyTag)
+		}
+
+		t.Run("new vehicle form, "+tt.name, func(t *testing.T) {
+			store := newFakeVehicleStore()
+			post(t, "/admin/vehicles", store)
+			saved(t, store)
+		})
+		t.Run("edit form, "+tt.name, func(t *testing.T) {
+			store := newFakeVehicleStore(store.VehicleResponse{ID: "bus-1", Label: "Old label", AgencyTag: "old-tag", Active: true})
+			post(t, "/admin/vehicles/bus-1", store)
+			saved(t, store)
+		})
+		t.Run("API, "+tt.name, func(t *testing.T) {
+			store := newFakeVehicleStore()
+			body, err := json.Marshal(api.UpsertVehicleRequest{ID: "bus-1", Label: tt.label, AgencyTag: tt.agencyTag})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/vehicles", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			api.HandleUpsertVehicle(store)(w, req)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			saved(t, store)
 		})
 	}
 }

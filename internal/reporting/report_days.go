@@ -165,14 +165,6 @@ func (r RouteDayTotals) counts() ReportCounts {
 	return c
 }
 
-func (d DayTotals) counts() ReportCounts {
-	var c ReportCounts
-	for _, r := range d.Routes {
-		c.Add(r.counts())
-	}
-	return c
-}
-
 // NewDayTotals adds up rep, a day's service report worked out under s.
 func NewDayTotals(rep *ServiceReport, s ReportSettings) DayTotals {
 	day := DayTotals{
@@ -247,7 +239,8 @@ func NewDayTotals(rep *ServiceReport, s ReportSettings) DayTotals {
 			totals.Hours = append(totals.Hours, *h)
 		}
 		slices.SortFunc(totals.Hours, func(a, b HourTotals) int { return cmp.Compare(a.Hour, b.Hour) })
-		for _, d := range route.Gaps {
+		for i := range route.Gaps {
+			d := &route.Gaps[i]
 			totals.Gaps = append(totals.Gaps, DirectionGapTotals{DirectionID: d.DirectionID, Headsign: d.Headsign, Hours: d.Hours})
 			for tenth, n := range d.ratios {
 				ratios[tenth] += n

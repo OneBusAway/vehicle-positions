@@ -32,6 +32,9 @@ func TestAgeText(t *testing.T) {
 		{59*time.Minute + 59*time.Second, "59 min ago"},
 		{time.Hour, "1 h ago"},
 		{26 * time.Hour, "26 h ago"},
+		{-3 * time.Hour, "3 h ahead"},
+		{-6 * time.Minute, "6 min ahead"},
+		{-5 * time.Minute, "just now"},
 	} {
 		assert.Equal(t, tc.want, ageText(tc.age), tc.age.String())
 	}
@@ -198,6 +201,7 @@ func TestVehicleEditPage_Actions(t *testing.T) {
 	assert.Contains(t, active, `value="bus-1" readonly`)
 	assert.Contains(t, active, `<form method="post" action="/admin/vehicles/bus-1/deactivate" data-confirm="Deactivate this vehicle?" data-confirm-text="Bus One leaves the map at once`)
 	assert.Contains(t, active, `href="/api/v1/admin/vehicles/bus-1/locations?format=csv&amp;limit=1000"`)
+	assert.Contains(t, active, `href="/admin/map?vehicle_id=bus-1"`)
 	assert.NotContains(t, active, "/activate")
 
 	inactive := getAdminPage(t, mux, "/admin/vehicles/bus-2/edit")

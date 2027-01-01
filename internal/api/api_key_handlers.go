@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -84,10 +85,7 @@ func HandleListAPIKeys(store store.APIKeyManager) http.HandlerFunc {
 			return
 		}
 
-		hasMore := len(keys) > limit
-		if hasMore {
-			keys = keys[:limit]
-		}
+		keys, hasMore := httpx.TrimListPage(keys, limit)
 		httpx.WriteJSON(w, http.StatusOK, apiKeyListResponse{
 			Count:   len(keys),
 			HasMore: hasMore,
@@ -110,6 +108,7 @@ func HandleCreateAPIKey(store store.APIKeyManager) http.HandlerFunc {
 			return
 		}
 
+		req.Name = strings.TrimSpace(req.Name)
 		if err := req.Validate(); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return

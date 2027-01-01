@@ -43,6 +43,11 @@ func resetAdmin(ctx context.Context, st resetAdminStore, email, password string)
 	}
 	user, err := st.GetUserByEmail(ctx, email)
 	if errors.Is(err, store.ErrUserNotFound) {
+		// Only a new account is held to the length limit: an admin saved with
+		// a longer email before there was one still needs this way back in.
+		if err := api.ValidateUserEmail(email); err != nil {
+			return err
+		}
 		if _, err := st.CreateUser(ctx, "Administrator", email, password, model.RoleAdmin); err != nil {
 			return fmt.Errorf("create admin: %w", err)
 		}
@@ -153,7 +158,14 @@ func warnIfNoActiveAdmin(ctx context.Context, store interface {
 
 // subcommand runs a named subcommand and exits, if os.Args names one.
 func subcommand() {
-	if len(os.Args) > 1 && os.Args[1] == "reset-admin" {
+	if len(os.Args) < 2 {
+		return
+	}
+	switch os.Args[1] {
+	case "reset-admin":
 		os.Exit(runResetAdmin(os.Args[2:], os.Stdin, os.Stderr))
+	case "check-gtfs":
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+		os.Exit(runCheckGTFS(os.Args[2:], os.Stdout, os.Stderr))
 	}
 }

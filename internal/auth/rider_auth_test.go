@@ -20,8 +20,16 @@ func TestGenerateRiderJWT_ClaimsAndTTL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "rider-123", claims["sub"])
 	assert.Equal(t, "rider", claims["role"])
+	jti, _ := claims["jti"].(string)
+	assert.NotEmpty(t, jti)
 	exp, _ := claims["exp"].(float64)
 	assert.InDelta(t, time.Now().Add(2*time.Hour).Unix(), int64(exp), 5)
+
+	tok2, err := auth.GenerateRiderJWT("rider-123", authtest.TestSecret, 2*time.Hour)
+	require.NoError(t, err)
+	claims2, err := auth.ParseSessionToken(tok2, authtest.TestSecret)
+	require.NoError(t, err)
+	assert.NotEqual(t, jti, claims2["jti"])
 }
 
 func TestRequireRider(t *testing.T) {

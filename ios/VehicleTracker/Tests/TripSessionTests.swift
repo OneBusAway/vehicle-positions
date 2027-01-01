@@ -450,6 +450,167 @@ import VehiclePositionsKit
         #expect(store.loadSent(for: api.startedID) == 0)
     }
 
+    /// Reports kept through an outage reach the server later for location
+    /// history and count towards the trip's sent number once accepted (#1255),
+    /// excluding any fixes the server skips as invalid or too coarse.
+    @Test func reportsKeptThroughAnOutageCountOnceTheyAreUploaded() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let queue = OfflineFixQueue(directory: directory)
+        let settings = AppSettings(defaults: defaults)
+        let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
+                                      backgroundTasks: FakeBackgroundTaskScheduler())
+        let s = TripSession(settings: settings, tokens: tokens, store: store, locations: locations,
+                            access: access, history: history, makeAPI: { _, _ in api }, now: { clock.now })
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+
+        locations.emitFix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(8, 5))
+        #expect(await eventually { s.fixesSent == 1 })
+
+        api.postError = APIError.transport("offline")
+        for step in 1...3 {
+            clock.advance(5)
+            locations.emitFix(lat: 47.6045 + Double(step) * 0.0001, lon: -122.3300,
+                              at: TripFixtures.at(8, 5, step * 5))
+            try #require(await eventually { s.reportsWaiting.count == step })
+        }
+        #expect(s.fixesSent == 1, "kept reports stay uncounted while offline")
+
+        // Suppose 1 queued report was marked invalid on upload, so 2 count.
+        api.postError = nil
+        api.historyResult = HistoryUploaded(invalid: 1, ignored: 0)
+        clock.advance(5)
+        locations.emitFix(lat: 47.6050, lon: -122.3300, at: TripFixtures.at(8, 5, 20))
+        #expect(await eventually { s.fixesSent == 4 && s.reportsWaiting.count == 0 })
+        #expect(store.loadSent(for: api.startedID) == 4)
+    }
+
+    /// Reports left over from an earlier trip on the same vehicle, or queued by
+    /// an older build with no trip id, upload in separate batches without
+    /// changing the running trip's count (#1255).
+    @Test func reportsKeptOnAnEarlierTripDoNotChangeThisTripsCount() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let queue = OfflineFixQueue(directory: directory)
+        let owner = try #require(OfflineFixQueue.Owner(server: server.absoluteString, email: "d@test.com"))
+        let prior = LocationReport(vehicleID: bus.id, tripID: "T1", latitude: 47.603, longitude: -122.33,
+                                   bearing: nil, speed: nil, accuracy: nil, timestamp: Int64(TripFixtures.at(8, 1).timeIntervalSince1970))
+        let legacy = LocationReport(vehicleID: bus.id, tripID: "T1", latitude: 47.6035, longitude: -122.33,
+                                    bearing: nil, speed: nil, accuracy: nil, timestamp: Int64(TripFixtures.at(8, 2).timeIntervalSince1970))
+        let current = LocationReport(vehicleID: bus.id, tripID: "T1", latitude: 47.604, longitude: -122.33,
+                                     bearing: nil, speed: nil, accuracy: nil, timestamp: Int64(TripFixtures.at(8, 3).timeIntervalSince1970))
+        let settings = AppSettings(defaults: defaults)
+        let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
+                                      backgroundTasks: FakeBackgroundTaskScheduler())
+        let s = TripSession(settings: settings, tokens: tokens, store: store, locations: locations,
+                            access: access, history: history, makeAPI: { _, _ in api }, now: { clock.now })
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+        try await queue.add(prior, for: owner, serverTripID: api.startedID - 1)
+        try await queue.add(legacy, for: owner)
+        try await queue.add(current, for: owner, serverTripID: api.startedID)
+
+        // First live report triggers trip-6 batch only; does not add prior's 1.
+        locations.emitFix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(8, 5))
+        #expect(await eventually { api.historyUploads.count == 1 && s.reportsWaiting.count == 2 })
+        #expect(s.fixesSent == 1)
+
+        // Second live report uploads legacy (nil trip id); still doesn't add to startedID.
+        clock.advance(5)
+        locations.emitFix(lat: 47.6046, lon: -122.3300, at: TripFixtures.at(8, 5, 5))
+        #expect(await eventually { api.historyUploads.count == 2 && s.reportsWaiting.count == 1 })
+        #expect(s.fixesSent == 2)
+
+        // Third live report uploads current's own entry -> 3 live + 1 uploaded = 4.
+        clock.advance(5)
+        locations.emitFix(lat: 47.6047, lon: -122.3300, at: TripFixtures.at(8, 5, 10))
+        #expect(await eventually { s.fixesSent == 4 })
+        #expect(store.loadSent(for: api.startedID) == 4)
+    }
+
+    /// A live report landing while an earlier history upload is still out must
+    /// not have its count overwritten when the upload completes, nor overwrite
+    /// the uploaded count on the next tick.
+    @Test func liveReportsAndInFlightHistoryUploadsAccumulateTogether() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let queue = OfflineFixQueue(directory: directory)
+        let settings = AppSettings(defaults: defaults)
+        let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
+                                      backgroundTasks: FakeBackgroundTaskScheduler())
+        let s = TripSession(settings: settings, tokens: tokens, store: store, locations: locations,
+                            access: access, history: history, makeAPI: { _, _ in api }, now: { clock.now })
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+
+        api.postError = APIError.transport("offline")
+        locations.emitFix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(8, 5))
+        #expect(await eventually { s.reportsWaiting.count == 1 })
+
+        var continuation: CheckedContinuation<Void, Never>?
+        api.whileUploadingHistory = { await withCheckedContinuation { continuation = $0 } }
+        api.postError = nil
+        clock.advance(5)
+        locations.emitFix(lat: 47.6046, lon: -122.3300, at: TripFixtures.at(8, 5, 5))
+        #expect(await eventually { s.fixesSent == 1 && continuation != nil })
+
+        // Send another live report while the history upload is still held.
+        clock.advance(5)
+        locations.emitFix(lat: 47.6047, lon: -122.3300, at: TripFixtures.at(8, 5, 10))
+        #expect(await eventually { s.fixesSent == 2 })
+
+        api.whileUploadingHistory = nil
+        continuation?.resume()
+        #expect(await eventually { s.fixesSent == 3 && s.reportsWaiting.count == 0 })
+
+        clock.advance(5)
+        locations.emitFix(lat: 47.6048, lon: -122.3300, at: TripFixtures.at(8, 5, 15))
+        #expect(await eventually { s.fixesSent == 4 })
+        #expect(store.loadSent(for: api.startedID) == 4)
+    }
+
+    /// Kept reports drained while a trip is paused (after a relaunch) add to
+    /// its sent count before the driver resumes or ends the trip.
+    @Test func keptReportsUploadedWhilePausedCountBeforeResuming() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try tokens.save(StoredToken(token: "jwt", issuedAt: clock.now.addingTimeInterval(-60)))
+        defaults.set("https://positions.example.org", forKey: "serverURL")
+        defaults.set("d@test.com", forKey: "email")
+        let active = ActiveTrip(serverTripID: 7, vehicle: bus, trip: TripFixtures.t1,
+                                startedAt: clock.now.addingTimeInterval(-600), driverEmail: "d@test.com")
+        try store.save(active)
+        try store.saveSent(26, for: active.serverTripID)
+
+        let queue = OfflineFixQueue(directory: directory)
+        let owner = try #require(OfflineFixQueue.Owner(server: server.absoluteString, email: "d@test.com"))
+        for offset in (Int64(1)...3).reversed() {
+            let queued = LocationReport(vehicleID: bus.id, tripID: "T1", latitude: 47.604, longitude: -122.33,
+                                        bearing: nil, speed: nil, accuracy: nil,
+                                        timestamp: Int64(clock.now.timeIntervalSince1970) - offset * 5)
+            try await queue.add(queued, for: owner, serverTripID: active.serverTripID)
+        }
+
+        let settings = AppSettings(defaults: defaults)
+        let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
+                                      backgroundTime: FakeBackgroundTime(), backgroundTasks: FakeBackgroundTaskScheduler(),
+                                      sleep: { _ in })
+        let s = TripSession(settings: settings, tokens: tokens, store: store, locations: locations,
+                            access: access, history: history, makeAPI: { _, _ in api }, now: { clock.now })
+        #expect(s.fixesSent == 26)
+
+        await s.sendKeptReports()?.value
+        #expect(s.fixesSent == 29)
+        #expect(store.loadSent(for: active.serverTripID) == 29)
+
+        s.resume()
+        #expect(s.fixesSent == 29)
+        locations.emitFix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(8, 5))
+        #expect(await eventually { s.fixesSent == 30 })
+        #expect(store.loadSent(for: active.serverTripID) == 30)
+    }
+
     @Test func anOffRouteFixKeepsTheLastOnRouteHint() async throws {
         // The evaluator already ignores an off-route `previous`
         // (`offRoutePreviousDoesNotHint`). What this pins is what the session

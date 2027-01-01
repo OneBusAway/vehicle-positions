@@ -91,7 +91,7 @@ func CountReach(ix *rider.Index, d Draft, now time.Time) Reach {
 		return r
 	}
 
-	covered := CoverageOf(d.Targets)
+	covered := CoverageOf(ExpandStationTargets(ix, d.Targets))
 	toldRoutes, toldStops := map[string]bool{}, map[string]bool{}
 	for _, stop := range ix.Stops() {
 		for _, routeID := range stop.Routes {
@@ -113,7 +113,8 @@ func CountReach(ix *rider.Index, d Draft, now time.Time) Reach {
 	// counted from twelve hours before its noon, as GTFS has them, which is
 	// midnight except on the days the clocks change.
 	loc := ix.Timezone()
-	first := r.From.In(loc).AddDate(0, 0, -1)
+	year, month, day := r.From.In(loc).Date()
+	first := time.Date(year, month, day-1, 0, 0, 0, 0, time.UTC)
 	var days []string
 	var begins []time.Time
 	for noon := time.Date(first.Year(), first.Month(), first.Day(), 12, 0, 0, 0, loc); ; noon = noon.AddDate(0, 0, 1) {
@@ -132,15 +133,29 @@ func CountReach(ix *rider.Index, d Draft, now time.Time) Reach {
 		if !whole && !callsAtCovered(trip, covered) {
 			continue
 		}
+		frequencies := trip.Frequencies()
 		for i, day := range days {
-			if !ix.ActiveOn(trip, day) || !passesDuring(trip, begins[i], r.From, r.Until, whole, covered) {
+			if !ix.ActiveOn(trip, day) {
 				continue
 			}
-			if trip.InFrequencies() {
-				r.Headway = true
+			if len(frequencies) == 0 {
+				if passesDuring(trip, begins[i], r.From, r.Until, whole, covered) {
+					r.Trips++
+				}
 				continue
 			}
-			r.Trips++
+			origin := begins[i].Add(-trip.StopTimes[0].Departure)
+			for _, row := range frequencies {
+				if row.ExactTimes && row.Headway > 0 {
+					for at := row.StartTime; at < row.EndTime; at += row.Headway {
+						if passesDuring(trip, origin.Add(at), r.From, r.Until, whole, covered) {
+							r.Trips++
+						}
+					}
+				} else if frequencyPassesDuring(trip, origin.Add(row.StartTime), origin.Add(row.EndTime), r.From, r.Until, whole, covered) {
+					r.Headway = true
+				}
+			}
 		}
 	}
 	return r
@@ -160,16 +175,29 @@ func callsAtCovered(trip *rider.TripInfo, covered Coverage) bool {
 // at begin, passes what is covered between from and until: anywhere on its
 // run when its whole route is covered, and at a covered stop otherwise.
 func passesDuring(trip *rider.TripInfo, begin, from, until time.Time, whole bool, covered Coverage) bool {
-	during := func(at time.Duration) bool {
-		t := begin.Add(at)
-		return !t.Before(from) && t.Before(until)
-	}
 	if whole {
 		starts, ends := begin.Add(trip.StopTimes[0].Departure), begin.Add(trip.StopTimes[len(trip.StopTimes)-1].Arrival)
 		return starts.Before(until) && !ends.Before(from)
 	}
 	for _, st := range trip.StopTimes {
-		if covered.At(trip.RouteID, st.StopID) && during(st.Arrival) {
+		if covered.At(trip.RouteID, st.StopID) && begin.Add(st.Arrival).Before(until) && !begin.Add(st.Departure).Before(from) {
+			return true
+		}
+	}
+	return false
+}
+
+// The first departure may be anywhere in the half-open headway window.
+// Move that window along the trip to the stop or route the notice covers.
+func frequencyPassesDuring(trip *rider.TripInfo, first, end, from, until time.Time, whole bool, covered Coverage) bool {
+	intersects := func(startOffset, endOffset time.Duration) bool {
+		return first.Add(startOffset).Before(until) && from.Before(end.Add(endOffset))
+	}
+	if whole {
+		return intersects(trip.StopTimes[0].Departure, trip.StopTimes[len(trip.StopTimes)-1].Arrival)
+	}
+	for _, st := range trip.StopTimes {
+		if covered.At(trip.RouteID, st.StopID) && intersects(st.Arrival, st.Departure) {
 			return true
 		}
 	}

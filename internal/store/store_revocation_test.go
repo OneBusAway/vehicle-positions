@@ -125,6 +125,35 @@ func TestStore_RevokeToken_EmptyJtiRejected(t *testing.T) {
 	assert.Error(t, err, "the CHECK (jti != '') constraint must reject an empty jti")
 }
 
+func TestStore_RevokeRiderToken(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+
+	jti := storetest.UniqueJTI(t)
+	expiresAt := time.Now().Add(24 * time.Hour)
+
+	require.NoError(t, store.RevokeRiderToken(ctx, jti, expiresAt))
+	assert.NoError(t, store.RevokeRiderToken(ctx, jti, expiresAt),
+		"revoking the same rider jti twice must be idempotent")
+	assert.Equal(t, 1, storetest.CountRevocationRows(t, store, jti))
+
+	revoked, err := store.IsTokenRevoked(ctx, jti)
+	require.NoError(t, err)
+	assert.True(t, revoked)
+
+	var ownerID *int64
+	var gotExpiresAt time.Time
+	err = store.Pool().QueryRow(ctx,
+		"SELECT user_id, expires_at FROM revoked_tokens WHERE jti = $1", jti,
+	).Scan(&ownerID, &gotExpiresAt)
+	require.NoError(t, err)
+	assert.Nil(t, ownerID, "a rider revocation has no users row")
+	assert.WithinDuration(t, expiresAt, gotExpiresAt, time.Second)
+
+	assert.Error(t, store.RevokeRiderToken(ctx, "", expiresAt),
+		"the CHECK (jti != '') constraint must reject an empty rider jti")
+}
+
 func TestStore_IsUserActiveInRole(t *testing.T) {
 	store := storetest.New(t)
 	ctx := context.Background()

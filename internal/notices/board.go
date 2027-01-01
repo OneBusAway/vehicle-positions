@@ -44,9 +44,9 @@ type Snapshot struct {
 // Posting returns the posting of the notice with the id, and false when the
 // notice is not on the board: it has ended, or there is none.
 func (s *Snapshot) Posting(id int64) (Posting, bool) {
-	for _, p := range s.Postings {
-		if p.Notice.ID == id {
-			return p, true
+	for i := range s.Postings {
+		if s.Postings[i].Notice.ID == id {
+			return s.Postings[i], true
 		}
 	}
 	return Posting{}, false
@@ -191,11 +191,19 @@ func post(n Notice, ix *rider.Index) Posting {
 		case t.Network():
 			p.Selectors = append(p.Selectors, network(ix)...)
 		case checkTarget(t, ix) == nil:
-			p.Selectors = append(p.Selectors, placed(t, ix)...)
+			for _, target := range ExpandStationTargets(ix, []Target{t}) {
+				p.Selectors = append(p.Selectors, placed(target, ix)...)
+			}
 		default:
 			p.Gone = append(p.Gone, t)
 		}
 	}
+	seen := make(map[Selector]bool, len(p.Selectors))
+	p.Selectors = slices.DeleteFunc(p.Selectors, func(selector Selector) bool {
+		duplicate := seen[selector]
+		seen[selector] = true
+		return duplicate
+	})
 	return p
 }
 

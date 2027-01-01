@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.time.ZoneId
@@ -77,6 +78,11 @@ data class UnconfirmedEnd(
     val endedAtEpochSec: Long? = null,
     val serverUrl: String? = null,
 ) {
+    /** Trip and driver ids belong to a server. The timestamp describes the end and is not part of its identity. */
+    internal fun sameTrip(other: UnconfirmedEnd): Boolean =
+        tripDbId == other.tripDbId && driverId == other.driverId &&
+            (serverUrl == other.serverUrl || sameServer(serverUrl, other.serverUrl))
+
     /**
      * Only the trip's own driver, on the trip's own server, can send its end: anywhere else the
      * server answers 404, as trip and driver ids are numbered per server, and a 404 would clear it
@@ -111,7 +117,10 @@ interface TripStateStore {
      */
     suspend fun setOccupancy(tripDbId: Long, occupancy: OccupancyStatus?)
 
-    /** The marks kept for trip [tripDbId]: none when that trip is no longer the stored one. */
+    /**
+     * The marks kept for trip [tripDbId]: none when that trip is no longer the stored one. As [readActiveTrip] does, it
+     * throws when the file can't be read, so a failed read isn't taken for a trip with no marks.
+     */
     suspend fun marks(tripDbId: Long): Set<TripMark>
 
     /** Keeps [mark] with trip [tripDbId] until the trip goes. Nothing is written once that trip is no longer the stored one. */
@@ -145,8 +154,8 @@ interface TripStateStore {
      */
     suspend fun endActiveTripLocally(signedInDriverId: String?)
 
-    /** Drops the end of [tripDbId] once the server has confirmed it, and only that one. */
-    suspend fun clearUnconfirmedEnd(tripDbId: Long)
+    /** Drops [end] once its server has confirmed it. */
+    suspend fun clearUnconfirmedEnd(end: UnconfirmedEnd)
     suspend fun addRecentRoute(routeId: String)
 }
 
@@ -218,7 +227,9 @@ class DataStoreTripStateStore(
 
         /** A JSON list of [UnconfirmedEnd], oldest first. */
         val UNCONFIRMED_ENDS = stringPreferencesKey("unconfirmed_ends")
-        val RECENT_ROUTES = stringPreferencesKey("recent_routes")
+        /** A JSON list of recent route IDs, newest first. */
+        val RECENT_ROUTES = stringPreferencesKey("recent_routes_json")
+        val LEGACY_RECENT_ROUTES = stringPreferencesKey("recent_routes")
 
         /** Written only by the build before the split; read once to restore an in-progress trip. */
         val LEGACY_LOCATION_TRIP_ID = stringPreferencesKey("trip_location_id")
@@ -233,6 +244,7 @@ class DataStoreTripStateStore(
 
     private val json = Json { ignoreUnknownKeys = true }
     private val endsSerializer = ListSerializer(UnconfirmedEnd.serializer())
+    private val recentRoutesSerializer = ListSerializer(String.serializer())
     private val safeData: Flow<Preferences> = dataStore.data.retryWithEmptyOnIoFailure(TAG, "the trip state")
 
     override val activeTrip: Flow<ActiveTrip?> = safeData.map { it.toActiveTrip() }
@@ -267,9 +279,7 @@ class DataStoreTripStateStore(
 
     override val unconfirmedEnds: Flow<List<UnconfirmedEnd>> = safeData.map { it.unconfirmedEnds() }
 
-    override val recentRoutes: Flow<List<String>> = safeData.map { prefs ->
-        prefs[Keys.RECENT_ROUTES]?.split("|")?.filter { it.isNotEmpty() } ?: emptyList()
-    }
+    override val recentRoutes: Flow<List<String>> = safeData.map { it.readRecentRoutes() }
 
     override suspend fun saveActiveTrip(trip: ActiveTrip) {
         dataStore.edit { prefs ->
@@ -314,7 +324,7 @@ class DataStoreTripStateStore(
     }
 
     override suspend fun marks(tripDbId: Long): Set<TripMark> {
-        val prefs = safeData.first()
+        val prefs = dataStore.data.first()
         val names = prefs[Keys.TRIP_MARKS]?.takeIf { prefs[Keys.TRIP_DB_ID] == tripDbId }.orEmpty()
         return TripMark.entries.filterTo(mutableSetOf()) { it.name in names }
     }
@@ -348,15 +358,15 @@ class DataStoreTripStateStore(
                 val owner = prefs[Keys.TRIP_DRIVER_ID] ?: signedInDriverId
                 val ends = prefs.unconfirmedEnds()
                 val end = UnconfirmedEnd(tripDbId, owner, now(), prefs[Keys.TRIP_SERVER_URL])
-                prefs.writeUnconfirmedEnds(if (ends.any { it.tripDbId == tripDbId }) ends else ends + end)
+                prefs.writeUnconfirmedEnds(if (ends.any { it.sameTrip(end) }) ends else ends + end)
             }
             prefs.removeActiveTrip()
         }
     }
 
-    override suspend fun clearUnconfirmedEnd(tripDbId: Long) {
+    override suspend fun clearUnconfirmedEnd(end: UnconfirmedEnd) {
         dataStore.edit { prefs ->
-            prefs.writeUnconfirmedEnds(prefs.unconfirmedEnds().filter { it.tripDbId != tripDbId })
+            prefs.writeUnconfirmedEnds(prefs.unconfirmedEnds().filterNot { it.sameTrip(end) })
         }
     }
 
@@ -404,11 +414,23 @@ class DataStoreTripStateStore(
     }
 
     override suspend fun addRecentRoute(routeId: String) {
-        val cleaned = routeId.replace("|", "")
+        if (routeId.isEmpty()) return
         dataStore.edit { prefs ->
-            val current = prefs[Keys.RECENT_ROUTES]?.split("|")?.filter { it.isNotEmpty() } ?: emptyList()
-            val updated = (listOf(cleaned) + current.filter { it != cleaned }).take(5)
-            prefs[Keys.RECENT_ROUTES] = updated.joinToString("|")
+            val current = prefs.readRecentRoutes()
+            val updated = (listOf(routeId) + current.filter { it != routeId }).take(5)
+            prefs[Keys.RECENT_ROUTES] = json.encodeToString(recentRoutesSerializer, updated)
+            prefs.remove(Keys.LEGACY_RECENT_ROUTES)
+        }
+    }
+
+    private fun Preferences.readRecentRoutes(): List<String> {
+        val stored = this[Keys.RECENT_ROUTES]
+            ?: return this[Keys.LEGACY_RECENT_ROUTES]?.split('|')?.filter { it.isNotEmpty() }.orEmpty()
+        return try {
+            json.decodeFromString(recentRoutesSerializer, stored)
+        } catch (e: IllegalArgumentException) {
+            AppLog.w(TAG, "Could not read recent routes", e)
+            emptyList()
         }
     }
 }

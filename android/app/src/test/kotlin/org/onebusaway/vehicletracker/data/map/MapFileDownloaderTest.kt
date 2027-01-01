@@ -143,6 +143,35 @@ class MapFileDownloaderTest {
         assertArrayEquals(file, target.readBytes())
     }
 
+    @Test fun `retains Last-Modified when the host sends an incomplete range without it`() = runTest {
+        val stamp = "Mon, 05 Oct 2026 10:00:00 GMT"
+        val savedVersion = FileVersion(lastModified = stamp)
+        part.writeBytes(file.copyOfRange(0, 50_000))
+        server.enqueue(
+            MockResponse.Builder().code(206)
+                .setHeader("Content-Range", "bytes 50000-99999/${file.size}")
+                .body(body(file.copyOfRange(50_000, 100_000))).build(),
+        )
+
+        assertTrue(fetch(partVersion = savedVersion) is FetchResult.Failed)
+        assertEquals(100_000L, part.length())
+        assertEquals(stamp, server.takeRequest().headers["If-Range"])
+        assertEquals(savedVersion, versions.single())
+
+        server.enqueue(
+            MockResponse.Builder().code(206)
+                .setHeader("Content-Range", "bytes 100000-${file.size - 1}/${file.size}")
+                .body(body(file.copyOfRange(100_000, file.size))).build(),
+        )
+        val result = fetch(partVersion = versions.single())
+
+        val request = server.takeRequest()
+        assertEquals("bytes=100000-", request.headers["Range"])
+        assertEquals(stamp, request.headers["If-Range"])
+        assertEquals(FetchResult.Complete(savedVersion, file.size.toLong()), result)
+        assertArrayEquals(file, target.readBytes())
+    }
+
     // What a host does when the file changed since the part began (If-Range no longer matches),
     // or when it does not do ranges at all: it sends the whole file. Splicing that onto the old
     // part would make a corrupt map.

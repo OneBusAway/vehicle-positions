@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -81,12 +82,20 @@ func (f *fakeNoticeStore) EndNotice(ctx context.Context, id int64, now time.Time
 	return n, nil
 }
 
-func (f *fakeNoticeStore) ListEndedNotices(_ context.Context, _ time.Time, limit, offset int) ([]notices.Notice, error) {
+func (f *fakeNoticeStore) SearchEndedNotices(_ context.Context, _ time.Time, search string, limit, offset int) ([]notices.Notice, error) {
 	f.limit, f.offset = limit, offset
 	if f.err != nil {
 		return nil, f.err
 	}
-	return f.ended[min(offset, len(f.ended)):min(offset+limit, len(f.ended))], nil
+	var matched []notices.Notice
+	search = strings.ToLower(search)
+	for _, notice := range f.ended {
+		if strings.Contains(strings.ToLower(notice.Header), search) ||
+			strings.Contains(strings.ToLower(notice.Description), search) {
+			matched = append(matched, notice)
+		}
+	}
+	return matched[min(offset, len(matched)):min(offset+limit, len(matched))], nil
 }
 
 // noticesSite is the admin site over a board of open notices and a store of
@@ -202,12 +211,12 @@ func TestNewNoticeRow(t *testing.T) {
 	ix := ridertest.PlainFixtureIndex(t)
 	axis := newNoticeAxis(noticeNow, noticeLoc)
 	end := noticeAt(9, 18, 0)
-	post := func(n notices.Notice) notices.Posting {
+	post := func(n notices.Notice) *notices.Posting {
 		t.Helper()
 		board := notices.NewBoard([]notices.Notice{n}, func() *rider.Index { return ix })
 		snap := board.Snapshot(noticeNow)
 		require.Len(t, snap.Postings, 1)
-		return snap.Postings[0]
+		return &snap.Postings[0]
 	}
 
 	t.Run("live", func(t *testing.T) {
@@ -267,7 +276,7 @@ func TestNewNoticeRow(t *testing.T) {
 	t.Run("no schedule is loaded", func(t *testing.T) {
 		board := notices.NewBoard([]notices.Notice{aNotice(6, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, notices.Target{RouteID: "R1"})}, func() *rider.Index { return nil })
 		p := board.Snapshot(noticeNow).Postings[0]
-		row := newNoticeRow(p, nil, newNoticeAxis(noticeNow, time.UTC), noticeNow)
+		row := newNoticeRow(&p, nil, newNoticeAxis(noticeNow, time.UTC), noticeNow)
 		assert.Equal(t, "Not in the feed", row.State)
 		assert.Equal(t, "No schedule is loaded, so apps could not place this notice. It goes out again once one is.", row.Why)
 		assert.Equal(t, "R1", row.Covers[0].Badge.Name)
@@ -422,6 +431,40 @@ func TestNoticesPage_EndedNoticesArePaged(t *testing.T) {
 	past3 := getAdminPage(t, mux, "/admin/notices?page=3")
 	assert.Contains(t, past3, `id="ended"`, "a page past the last still shows the way back")
 	assert.Contains(t, past3, `href="/admin/notices?page=2#ended"`)
+}
+
+func TestNoticesPage_SearchesEndedHistoryBeforePaging(t *testing.T) {
+	now := time.Now()
+	past := now.Add(-time.Hour)
+	st := &fakeNoticeStore{}
+	for id := int64(adminPageSize + 3); id > 0; id-- {
+		match := aNotice(id, "DETOUR", "Past street closure", now.Add(-2*time.Hour), &past, notices.Target{})
+		match.Description = "Westbound stop affected by a 20% reduction"
+		st.ended = append(st.ended, match)
+		st.ended = append(st.ended, aNotice(id+1000, "DETOUR", "Unrelated past notice", now.Add(-2*time.Hour), &past, notices.Target{}))
+	}
+	active := aNotice(999, "DETOUR", "Current Westbound notice", now.Add(-time.Hour), nil, notices.Target{})
+	mux, _ := noticesSite(t, st, active)
+
+	first := getAdminPage(t, mux, "/admin/notices?q=+WESTBOUND+stop+AFFECTED+by+a+20%25+")
+	assert.Contains(t, first, "50 ended notices shown, page 1")
+	assert.Contains(t, html.UnescapeString(first), `href="/admin/notices?page=2&q=WESTBOUND+stop+AFFECTED+by+a+20%25#ended"`)
+	assert.Contains(t, first, "Current Westbound notice")
+	assert.NotContains(t, first, "Unrelated past notice")
+	second := getAdminPage(t, mux, "/admin/notices?page=2&q=WESTBOUND+stop+AFFECTED+by+a+20%25")
+	assert.Contains(t, second, "3 ended notices shown, page 2")
+	assert.Contains(t, html.UnescapeString(second), `href="/admin/notices?page=1&q=WESTBOUND+stop+AFFECTED+by+a+20%25#ended"`)
+	assert.NotContains(t, second, "Unrelated past notice")
+	missing := getAdminPage(t, mux, "/admin/notices?q=no+such+notice")
+	assert.Contains(t, missing, "No ended notices match this search.")
+	assert.Contains(t, missing, "Current Westbound notice")
+}
+func TestNoticesPage_QueryTooLong(t *testing.T) {
+	st := &fakeNoticeStore{}
+	mux, _ := noticesSite(t, st)
+	w := requestAdminPage(t, mux, "/admin/notices?q="+strings.Repeat("a", 256))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Zero(t, st.limit)
 }
 
 func TestNoticesPage_AStoreErrorIsA500(t *testing.T) {

@@ -11,6 +11,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acquireAlertWebhookPruneLock = `-- name: AcquireAlertWebhookPruneLock :exec
+SELECT pg_advisory_xact_lock($1::bigint)
+`
+
+func (q *Queries) AcquireAlertWebhookPruneLock(ctx context.Context, lockKey int64) error {
+	_, err := q.db.Exec(ctx, acquireAlertWebhookPruneLock, lockKey)
+	return err
+}
+
 const addRiderNoticeTarget = `-- name: AddRiderNoticeTarget :exec
 INSERT INTO rider_notice_targets (notice_id, position, route_id, stop_id)
 VALUES ($1, $2, $3, $4)
@@ -167,22 +176,23 @@ func (q *Queries) CheckUserVehicleAssignmentForShare(ctx context.Context, arg Ch
 
 const claimPendingAlertWebhooks = `-- name: ClaimPendingAlertWebhooks :many
 UPDATE alert_webhook_outbox
-SET next_attempt_at = $1
+SET claimed_until = $1
 WHERE id IN (
     SELECT pending.id
     FROM alert_webhook_outbox pending
     WHERE pending.status = 'pending'
       AND pending.next_attempt_at <= $2
+      AND (pending.claimed_until IS NULL OR pending.claimed_until <= $2)
       AND NOT EXISTS (
           SELECT 1
           FROM alert_webhook_outbox r
           WHERE r.status = 'pending'
-            AND r.id < pending.id
+            AND (r.created_at, r.id) < (pending.created_at, pending.id)
             AND r.payload->>'kind' = pending.payload->>'kind'
             AND (r.payload->>'trip_id')::bigint = (pending.payload->>'trip_id')::bigint
             AND r.payload->>'gtfs_trip_id' = pending.payload->>'gtfs_trip_id'
       )
-    ORDER BY pending.id
+    ORDER BY pending.created_at, pending.id
     LIMIT $3
     FOR UPDATE SKIP LOCKED
 )
@@ -195,15 +205,32 @@ type ClaimPendingAlertWebhooksParams struct {
 	LimitCount   int32
 }
 
-func (q *Queries) ClaimPendingAlertWebhooks(ctx context.Context, arg ClaimPendingAlertWebhooksParams) ([]AlertWebhookOutbox, error) {
+type ClaimPendingAlertWebhooksRow struct {
+	ID             int64
+	EventID        string
+	AlertHistoryID pgtype.Int8
+	EventType      string
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	NextAttemptAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	DeliveredAt    pgtype.Timestamptz
+}
+
+// claimed_until holds the claim lease separately from next_attempt_at so a
+// claim lease is never confused with a scheduled Retry-After deadline in
+// ListScheduledAlertWebhookRetries.
+func (q *Queries) ClaimPendingAlertWebhooks(ctx context.Context, arg ClaimPendingAlertWebhooksParams) ([]ClaimPendingAlertWebhooksRow, error) {
 	rows, err := q.db.Query(ctx, claimPendingAlertWebhooks, arg.ClaimedUntil, arg.Now, arg.LimitCount)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []AlertWebhookOutbox
+	var items []ClaimPendingAlertWebhooksRow
 	for rows.Next() {
-		var i AlertWebhookOutbox
+		var i ClaimPendingAlertWebhooksRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.EventID,
@@ -352,6 +379,69 @@ func (q *Queries) ClearPendingRideBatch(ctx context.Context, rideID string) erro
 	return err
 }
 
+const completeAlertWebhookAttempt = `-- name: CompleteAlertWebhookAttempt :one
+UPDATE alert_webhook_attempts
+SET completed_at        = $1,
+    duration_ms         = $2,
+    http_status         = $3,
+    outcome             = $4,
+    failure_reason      = $5,
+    retry_after_ms      = $6,
+    retry_after_clamped = $7,
+    retry_decision      = $8,
+    next_attempt_at     = $9
+WHERE attempt_key = $10
+  AND outcome = 'in_progress'
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at
+`
+
+type CompleteAlertWebhookAttemptParams struct {
+	CompletedAt       pgtype.Timestamptz
+	DurationMs        pgtype.Int8
+	HttpStatus        pgtype.Int4
+	Outcome           string
+	FailureReason     pgtype.Text
+	RetryAfterMs      pgtype.Int8
+	RetryAfterClamped bool
+	RetryDecision     pgtype.Text
+	NextAttemptAt     pgtype.Timestamptz
+	AttemptKey        string
+}
+
+func (q *Queries) CompleteAlertWebhookAttempt(ctx context.Context, arg CompleteAlertWebhookAttemptParams) (AlertWebhookAttempt, error) {
+	row := q.db.QueryRow(ctx, completeAlertWebhookAttempt,
+		arg.CompletedAt,
+		arg.DurationMs,
+		arg.HttpStatus,
+		arg.Outcome,
+		arg.FailureReason,
+		arg.RetryAfterMs,
+		arg.RetryAfterClamped,
+		arg.RetryDecision,
+		arg.NextAttemptAt,
+		arg.AttemptKey,
+	)
+	var i AlertWebhookAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.AttemptKey,
+		&i.OutboxID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.DurationMs,
+		&i.HttpStatus,
+		&i.Outcome,
+		&i.FailureReason,
+		&i.RetryAfterMs,
+		&i.RetryAfterClamped,
+		&i.RetryDecision,
+		&i.NextAttemptAt,
+	)
+	return i, err
+}
+
 const countActiveAPIKeys = `-- name: CountActiveAPIKeys :one
 SELECT COUNT(*) FROM api_keys WHERE active = true
 `
@@ -417,6 +507,74 @@ WHERE status = 'pending'
 
 func (q *Queries) CountPendingAlertWebhooks(ctx context.Context) (int32, error) {
 	row := q.db.QueryRow(ctx, countPendingAlertWebhooks)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countRecentAlertWebhooks = `-- name: CountRecentAlertWebhooks :one
+SELECT COUNT(*)::int
+FROM (
+    SELECT 1
+    FROM alert_webhook_outbox
+    WHERE ($1::text IS NULL OR status = $1::text)
+      AND ($2::text IS NULL OR payload->>'kind' = $2::text)
+      AND (
+          $3::text IS NULL
+          OR payload->>'gtfs_trip_id' = $3::text
+          OR ($4::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = $4::bigint)
+      )
+    LIMIT $5
+) AS matching
+`
+
+type CountRecentAlertWebhooksParams struct {
+	Status     pgtype.Text
+	Kind       pgtype.Text
+	GtfsTripID pgtype.Text
+	TripID     pgtype.Int8
+	CapCount   int32
+}
+
+// Keep the WHERE predicate identical to ListRecentAlertWebhooks; counting
+// stops at cap_count (alerting.WebhookDeliveryCountCap).
+func (q *Queries) CountRecentAlertWebhooks(ctx context.Context, arg CountRecentAlertWebhooksParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countRecentAlertWebhooks,
+		arg.Status,
+		arg.Kind,
+		arg.GtfsTripID,
+		arg.TripID,
+		arg.CapCount,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countRetryableAlertWebhooks = `-- name: CountRetryableAlertWebhooks :one
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE alert_webhook_outbox.status = 'failed'
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  )
+`
+
+// The posts RetryAllFailedAlertWebhooks would send again: keep the two WHERE
+// clauses the same.
+func (q *Queries) CountRetryableAlertWebhooks(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, countRetryableAlertWebhooks)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -569,19 +727,21 @@ func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshToken
 }
 
 const createRiderNotice = `-- name: CreateRiderNotice :one
-INSERT INTO rider_notices (effect, cause, header, description, url, starts_at, ends_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+INSERT INTO rider_notices (effect, cause, header, description, url, starts_at, ends_at, language, translations)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 `
 
 type CreateRiderNoticeParams struct {
-	Effect      string
-	Cause       string
-	Header      string
-	Description string
-	Url         string
-	StartsAt    pgtype.Timestamptz
-	EndsAt      pgtype.Timestamptz
+	Effect       string
+	Cause        string
+	Header       string
+	Description  string
+	Url          string
+	StartsAt     pgtype.Timestamptz
+	EndsAt       pgtype.Timestamptz
+	Language     string
+	Translations []byte
 }
 
 func (q *Queries) CreateRiderNotice(ctx context.Context, arg CreateRiderNoticeParams) (RiderNotice, error) {
@@ -593,6 +753,8 @@ func (q *Queries) CreateRiderNotice(ctx context.Context, arg CreateRiderNoticePa
 		arg.Url,
 		arg.StartsAt,
 		arg.EndsAt,
+		arg.Language,
+		arg.Translations,
 	)
 	var i RiderNotice
 	err := row.Scan(
@@ -607,6 +769,8 @@ func (q *Queries) CreateRiderNotice(ctx context.Context, arg CreateRiderNoticePa
 		&i.EndedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Language,
+		&i.Translations,
 	)
 	return i, err
 }
@@ -931,7 +1095,7 @@ const endRiderNotice = `-- name: EndRiderNotice :one
 UPDATE rider_notices
 SET ended_at = $2, updated_at = NOW()
 WHERE id = $1
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 `
 
 type EndRiderNoticeParams struct {
@@ -954,6 +1118,8 @@ func (q *Queries) EndRiderNotice(ctx context.Context, arg EndRiderNoticeParams) 
 		&i.EndedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Language,
+		&i.Translations,
 	)
 	return i, err
 }
@@ -1008,6 +1174,8 @@ INSERT INTO alert_webhook_outbox (
             WHERE kind = ($3::jsonb)->>'kind'
               AND trip_id = (($3::jsonb)->>'trip_id')::bigint
               AND gtfs_trip_id = ($3::jsonb)->>'gtfs_trip_id'
+              AND date_trunc('microsecond', raised_at) =
+                  date_trunc('microsecond', (($3::jsonb)->>'since')::timestamptz)
               AND cleared_at IS NULL
             ORDER BY id DESC
             LIMIT 1
@@ -1051,6 +1219,7 @@ const failAlertWebhookAttempt = `-- name: FailAlertWebhookAttempt :exec
 UPDATE alert_webhook_outbox
 SET attempts = $1,
     next_attempt_at = $2,
+    claimed_until = NULL,
     status = CASE WHEN $1::int >= $3::int THEN 'failed' ELSE 'pending' END,
     last_error = $4
 WHERE id = $5
@@ -1206,6 +1375,109 @@ func (q *Queries) GetActiveTripByVehicle(ctx context.Context, vehicleID string) 
 	return i, err
 }
 
+const getAlertWebhookAttemptByKey = `-- name: GetAlertWebhookAttemptByKey :one
+SELECT id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+       http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+       retry_decision, next_attempt_at
+FROM alert_webhook_attempts
+WHERE attempt_key = $1
+`
+
+func (q *Queries) GetAlertWebhookAttemptByKey(ctx context.Context, attemptKey string) (AlertWebhookAttempt, error) {
+	row := q.db.QueryRow(ctx, getAlertWebhookAttemptByKey, attemptKey)
+	var i AlertWebhookAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.AttemptKey,
+		&i.OutboxID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.DurationMs,
+		&i.HttpStatus,
+		&i.Outcome,
+		&i.FailureReason,
+		&i.RetryAfterMs,
+		&i.RetryAfterClamped,
+		&i.RetryDecision,
+		&i.NextAttemptAt,
+	)
+	return i, err
+}
+
+const getAlertWebhookOutbox = `-- name: GetAlertWebhookOutbox :one
+SELECT id, event_id, alert_history_id, event_type, payload, status, attempts,
+  next_attempt_at, created_at, delivered_at,
+  EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  ) AS alert_over,
+  EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  ) AS superseded
+FROM alert_webhook_outbox
+WHERE alert_webhook_outbox.id = $1
+`
+
+type GetAlertWebhookOutboxRow struct {
+	ID             int64
+	EventID        string
+	AlertHistoryID pgtype.Int8
+	EventType      string
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	NextAttemptAt  pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	DeliveredAt    pgtype.Timestamptz
+	AlertOver      bool
+	Superseded     bool
+}
+
+func (q *Queries) GetAlertWebhookOutbox(ctx context.Context, id int64) (GetAlertWebhookOutboxRow, error) {
+	row := q.db.QueryRow(ctx, getAlertWebhookOutbox, id)
+	var i GetAlertWebhookOutboxRow
+	err := row.Scan(
+		&i.ID,
+		&i.EventID,
+		&i.AlertHistoryID,
+		&i.EventType,
+		&i.Payload,
+		&i.Status,
+		&i.Attempts,
+		&i.NextAttemptAt,
+		&i.CreatedAt,
+		&i.DeliveredAt,
+		&i.AlertOver,
+		&i.Superseded,
+	)
+	return i, err
+}
+
+const getAlertWebhookOutboxAttemptMeta = `-- name: GetAlertWebhookOutboxAttemptMeta :one
+SELECT id, attempts_pruned_at
+FROM alert_webhook_outbox
+WHERE id = $1
+`
+
+type GetAlertWebhookOutboxAttemptMetaRow struct {
+	ID               int64
+	AttemptsPrunedAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetAlertWebhookOutboxAttemptMeta(ctx context.Context, outboxID int64) (GetAlertWebhookOutboxAttemptMetaRow, error) {
+	row := q.db.QueryRow(ctx, getAlertWebhookOutboxAttemptMeta, outboxID)
+	var i GetAlertWebhookOutboxAttemptMetaRow
+	err := row.Scan(&i.ID, &i.AttemptsPrunedAt)
+	return i, err
+}
+
 const getGTFSFeedCache = `-- name: GetGTFSFeedCache :one
 SELECT source, body, fetched_at FROM gtfs_feed_cache WHERE id = 1
 `
@@ -1248,6 +1520,7 @@ SELECT
         WHERE uv.user_id = $1 AND uv.vehicle_id = v.id
     )::boolean AS assigned,
     (t.id IS NOT NULL)::boolean AS has_active_trip,
+    COALESCE(t.id, 0)::bigint AS trip_id,
     COALESCE(t.route_id, '')::text AS trip_route_id,
     COALESCE(t.gtfs_trip_id, '')::text AS trip_gtfs_trip_id,
     t.start_time AS trip_start_time
@@ -1267,6 +1540,7 @@ type GetLocationAuthorizationRow struct {
 	VehicleLabel   string
 	Assigned       bool
 	HasActiveTrip  bool
+	TripID         int64
 	TripRouteID    string
 	TripGtfsTripID string
 	TripStartTime  pgtype.Timestamptz
@@ -1285,6 +1559,7 @@ func (q *Queries) GetLocationAuthorization(ctx context.Context, arg GetLocationA
 		&i.VehicleLabel,
 		&i.Assigned,
 		&i.HasActiveTrip,
+		&i.TripID,
 		&i.TripRouteID,
 		&i.TripGtfsTripID,
 		&i.TripStartTime,
@@ -1293,23 +1568,26 @@ func (q *Queries) GetLocationAuthorization(ctx context.Context, arg GetLocationA
 }
 
 const getLocationHistory = `-- name: GetLocationHistory :many
-SELECT latitude, longitude, bearing, speed, accuracy, timestamp, trip_id, received_at
+SELECT id, latitude, longitude, bearing, speed, accuracy, timestamp, trip_id, received_at
 FROM location_points
 WHERE vehicle_id = $1
-  AND timestamp >= $2
-  AND timestamp <= $3
-ORDER BY timestamp DESC
-LIMIT $4
+  AND timestamp >= $2::bigint
+  AND timestamp <= $3::bigint
+  AND ($4::bigint = 0 OR timestamp < $3 OR id < $4)
+ORDER BY timestamp DESC, id DESC
+LIMIT $5::int
 `
 
 type GetLocationHistoryParams struct {
 	VehicleID   string
-	Timestamp   int64
-	Timestamp_2 int64
-	Limit       int32
+	WindowStart int64
+	WindowEnd   int64
+	BeforeID    int64
+	PageSize    int32
 }
 
 type GetLocationHistoryRow struct {
+	ID         int64
 	Latitude   float64
 	Longitude  float64
 	Bearing    pgtype.Float8
@@ -1323,9 +1601,10 @@ type GetLocationHistoryRow struct {
 func (q *Queries) GetLocationHistory(ctx context.Context, arg GetLocationHistoryParams) ([]GetLocationHistoryRow, error) {
 	rows, err := q.db.Query(ctx, getLocationHistory,
 		arg.VehicleID,
-		arg.Timestamp,
-		arg.Timestamp_2,
-		arg.Limit,
+		arg.WindowStart,
+		arg.WindowEnd,
+		arg.BeforeID,
+		arg.PageSize,
 	)
 	if err != nil {
 		return nil, err
@@ -1335,6 +1614,7 @@ func (q *Queries) GetLocationHistory(ctx context.Context, arg GetLocationHistory
 	for rows.Next() {
 		var i GetLocationHistoryRow
 		if err := rows.Scan(
+			&i.ID,
 			&i.Latitude,
 			&i.Longitude,
 			&i.Bearing,
@@ -1510,7 +1790,7 @@ func (q *Queries) GetRider(ctx context.Context, id string) (Rider, error) {
 }
 
 const getRiderNotice = `-- name: GetRiderNotice :one
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE id = $1
 `
@@ -1530,12 +1810,14 @@ func (q *Queries) GetRiderNotice(ctx context.Context, id int64) (RiderNotice, er
 		&i.EndedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Language,
+		&i.Translations,
 	)
 	return i, err
 }
 
 const getRiderNoticeForUpdate = `-- name: GetRiderNoticeForUpdate :one
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE id = $1
 FOR UPDATE
@@ -1558,6 +1840,8 @@ func (q *Queries) GetRiderNoticeForUpdate(ctx context.Context, id int64) (RiderN
 		&i.EndedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Language,
+		&i.Translations,
 	)
 	return i, err
 }
@@ -1741,6 +2025,20 @@ func (q *Queries) GetUserPasswordForUpdate(ctx context.Context, id int64) (strin
 	var password_hash string
 	err := row.Scan(&password_hash)
 	return password_hash, err
+}
+
+const getVehicleActiveForNoKeyUpdate = `-- name: GetVehicleActiveForNoKeyUpdate :one
+SELECT active FROM vehicles WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// FOR NO KEY UPDATE serializes StartTrip calls on the same vehicle so trips.id
+// order matches trip lifecycle order, without blocking SaveLocation's KEY SHARE
+// foreign-key check on vehicles.
+func (q *Queries) GetVehicleActiveForNoKeyUpdate(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRow(ctx, getVehicleActiveForNoKeyUpdate, id)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
 }
 
 const getVehicleActiveForShare = `-- name: GetVehicleActiveForShare :one
@@ -2117,6 +2415,104 @@ func (q *Queries) ListActiveVehiclesByUser(ctx context.Context, userID int64) ([
 	return items, nil
 }
 
+const listAlertWebhookAttempts = `-- name: ListAlertWebhookAttempts :many
+SELECT id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+       http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+       retry_decision, next_attempt_at
+FROM alert_webhook_attempts
+WHERE outbox_id = $1
+ORDER BY started_at DESC, id DESC
+LIMIT $3 OFFSET $2
+`
+
+type ListAlertWebhookAttemptsParams struct {
+	OutboxID    int64
+	OffsetCount int32
+	LimitCount  int32
+}
+
+func (q *Queries) ListAlertWebhookAttempts(ctx context.Context, arg ListAlertWebhookAttemptsParams) ([]AlertWebhookAttempt, error) {
+	rows, err := q.db.Query(ctx, listAlertWebhookAttempts, arg.OutboxID, arg.OffsetCount, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AlertWebhookAttempt
+	for rows.Next() {
+		var i AlertWebhookAttempt
+		if err := rows.Scan(
+			&i.ID,
+			&i.AttemptKey,
+			&i.OutboxID,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.DurationMs,
+			&i.HttpStatus,
+			&i.Outcome,
+			&i.FailureReason,
+			&i.RetryAfterMs,
+			&i.RetryAfterClamped,
+			&i.RetryDecision,
+			&i.NextAttemptAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAssignmentRoster = `-- name: ListAssignmentRoster :many
+SELECT u.email AS driver_email, u.name AS driver_name, u.active AS driver_active,
+       v.id AS vehicle_id, v.label AS vehicle_label, v.agency_tag, v.active AS vehicle_active
+FROM user_vehicles uv
+JOIN users u ON u.id = uv.user_id
+JOIN vehicles v ON v.id = uv.vehicle_id
+WHERE u.role IN ('admin', 'driver')
+ORDER BY u.email, v.id
+`
+
+type ListAssignmentRosterRow struct {
+	DriverEmail   string
+	DriverName    string
+	DriverActive  bool
+	VehicleID     string
+	VehicleLabel  string
+	AgencyTag     string
+	VehicleActive bool
+}
+
+func (q *Queries) ListAssignmentRoster(ctx context.Context) ([]ListAssignmentRosterRow, error) {
+	rows, err := q.db.Query(ctx, listAssignmentRoster)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAssignmentRosterRow
+	for rows.Next() {
+		var i ListAssignmentRosterRow
+		if err := rows.Scan(
+			&i.DriverEmail,
+			&i.DriverName,
+			&i.DriverActive,
+			&i.VehicleID,
+			&i.VehicleLabel,
+			&i.AgencyTag,
+			&i.VehicleActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAuditEntries = `-- name: ListAuditEntries :many
 SELECT a.id, a.at, a.actor_id, a.actor_email, a.actor_ip, a.object_type, a.object_id, a.action,
        a.before, a.after, COALESCE(u.name, '')::TEXT AS account_name
@@ -2125,16 +2521,21 @@ LEFT JOIN users u ON a.object_type IN ('user', 'session') AND u.id::TEXT = a.obj
 WHERE ($1::TEXT IS NULL OR a.object_type = $1)
   AND ($2::TEXT IS NULL OR a.object_id = $2)
   AND ($3::BIGINT IS NULL OR a.actor_id = $3)
+  AND ($4::DATE IS NULL OR (a.at AT TIME ZONE $5::TEXT)::DATE >= $4)
+  AND ($6::DATE IS NULL OR (a.at AT TIME ZONE $5::TEXT)::DATE <= $6)
 ORDER BY a.id DESC
-LIMIT $5 OFFSET $4
+LIMIT $8 OFFSET $7
 `
 
 type ListAuditEntriesParams struct {
-	ObjectType pgtype.Text
-	ObjectID   pgtype.Text
-	ActorID    pgtype.Int8
-	RowOffset  int32
-	RowLimit   int32
+	ObjectType  pgtype.Text
+	ObjectID    pgtype.Text
+	ActorID     pgtype.Int8
+	FromDate    pgtype.Date
+	Timezone    string
+	ThroughDate pgtype.Date
+	RowOffset   int32
+	RowLimit    int32
 }
 
 type ListAuditEntriesRow struct {
@@ -2152,7 +2553,7 @@ type ListAuditEntriesRow struct {
 }
 
 // One page of the audit log, newest first, narrowed to one kind of object, one
-// object of that kind, or what one account did, by whichever are given.
+// object of that kind, what one account did, or inclusive dates.
 // account_name is the name the account a row is about, or the session it
 // records, has now: ” for a row about something else, or about an account
 // since deleted.
@@ -2161,6 +2562,9 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 		arg.ObjectType,
 		arg.ObjectID,
 		arg.ActorID,
+		arg.FromDate,
+		arg.Timezone,
+		arg.ThroughDate,
 		arg.RowOffset,
 		arg.RowLimit,
 	)
@@ -2194,131 +2598,20 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 	return items, nil
 }
 
-const listClearedAlerts = `-- name: ListClearedAlerts :many
-SELECT a.id, a.kind, a.vehicle_id, COALESCE(v.label, '')::TEXT AS vehicle_label, a.trip_id,
-       a.gtfs_trip_id, a.route_id, a.raised_at, a.cleared_at
-FROM alert_history a
-LEFT JOIN vehicles v ON v.id = a.vehicle_id
-WHERE a.cleared_at IS NOT NULL
-ORDER BY a.cleared_at DESC, a.id DESC
-LIMIT $1 OFFSET $2
-`
-
-type ListClearedAlertsParams struct {
-	Limit  int32
-	Offset int32
-}
-
-type ListClearedAlertsRow struct {
-	ID           int64
-	Kind         string
-	VehicleID    string
-	VehicleLabel string
-	TripID       int64
-	GtfsTripID   string
-	RouteID      string
-	RaisedAt     pgtype.Timestamptz
-	ClearedAt    pgtype.Timestamptz
-}
-
-func (q *Queries) ListClearedAlerts(ctx context.Context, arg ListClearedAlertsParams) ([]ListClearedAlertsRow, error) {
-	rows, err := q.db.Query(ctx, listClearedAlerts, arg.Limit, arg.Offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListClearedAlertsRow
-	for rows.Next() {
-		var i ListClearedAlertsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Kind,
-			&i.VehicleID,
-			&i.VehicleLabel,
-			&i.TripID,
-			&i.GtfsTripID,
-			&i.RouteID,
-			&i.RaisedAt,
-			&i.ClearedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listClearedAlertsOfKind = `-- name: ListClearedAlertsOfKind :many
-SELECT a.id, a.kind, a.vehicle_id, COALESCE(v.label, '')::TEXT AS vehicle_label, a.trip_id,
-       a.gtfs_trip_id, a.route_id, a.raised_at, a.cleared_at
-FROM alert_history a
-LEFT JOIN vehicles v ON v.id = a.vehicle_id
-WHERE a.cleared_at IS NOT NULL AND a.kind = $1
-ORDER BY a.cleared_at DESC, a.id DESC
-LIMIT $2 OFFSET $3
-`
-
-type ListClearedAlertsOfKindParams struct {
-	Kind   string
-	Limit  int32
-	Offset int32
-}
-
-type ListClearedAlertsOfKindRow struct {
-	ID           int64
-	Kind         string
-	VehicleID    string
-	VehicleLabel string
-	TripID       int64
-	GtfsTripID   string
-	RouteID      string
-	RaisedAt     pgtype.Timestamptz
-	ClearedAt    pgtype.Timestamptz
-}
-
-func (q *Queries) ListClearedAlertsOfKind(ctx context.Context, arg ListClearedAlertsOfKindParams) ([]ListClearedAlertsOfKindRow, error) {
-	rows, err := q.db.Query(ctx, listClearedAlertsOfKind, arg.Kind, arg.Limit, arg.Offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListClearedAlertsOfKindRow
-	for rows.Next() {
-		var i ListClearedAlertsOfKindRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Kind,
-			&i.VehicleID,
-			&i.VehicleLabel,
-			&i.TripID,
-			&i.GtfsTripID,
-			&i.RouteID,
-			&i.RaisedAt,
-			&i.ClearedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listEndedRiderNotices = `-- name: ListEndedRiderNotices :many
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
-WHERE ended_at IS NOT NULL OR ends_at <= $1
+WHERE (ended_at IS NOT NULL OR ends_at <= $1)
+  AND ($2::text = ''
+       OR strpos(lower(header), lower($2::text)) > 0
+       OR strpos(lower(description), lower($2::text)) > 0)
 ORDER BY COALESCE(ended_at, ends_at) DESC, id DESC
-LIMIT $3 OFFSET $2
+LIMIT $4 OFFSET $3
 `
 
 type ListEndedRiderNoticesParams struct {
 	Now       pgtype.Timestamptz
+	Search    string
 	RowOffset int32
 	RowLimit  int32
 }
@@ -2327,7 +2620,12 @@ type ListEndedRiderNoticesParams struct {
 // passed, the latest to end first. A notice ended by hand ended then, whatever
 // its planned end. The id tiebreaker makes the order total.
 func (q *Queries) ListEndedRiderNotices(ctx context.Context, arg ListEndedRiderNoticesParams) ([]RiderNotice, error) {
-	rows, err := q.db.Query(ctx, listEndedRiderNotices, arg.Now, arg.RowOffset, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listEndedRiderNotices,
+		arg.Now,
+		arg.Search,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -2347,6 +2645,8 @@ func (q *Queries) ListEndedRiderNotices(ctx context.Context, arg ListEndedRiderN
 			&i.EndedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Language,
+			&i.Translations,
 		); err != nil {
 			return nil, err
 		}
@@ -2365,7 +2665,15 @@ SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error
       WHERE alert_webhook_outbox.event_type = 'raised'
         AND ended.id = alert_webhook_outbox.alert_history_id
         AND ended.cleared_at IS NOT NULL
-  ) AS alert_over
+  ) AS alert_over,
+  EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  ) AS superseded
 FROM alert_webhook_outbox
 WHERE status = 'failed'
 ORDER BY id DESC
@@ -2387,6 +2695,7 @@ type ListFailedAlertWebhooksRow struct {
 	LastError      string
 	CreatedAt      pgtype.Timestamptz
 	AlertOver      bool
+	Superseded     bool
 }
 
 func (q *Queries) ListFailedAlertWebhooks(ctx context.Context, arg ListFailedAlertWebhooksParams) ([]ListFailedAlertWebhooksRow, error) {
@@ -2408,6 +2717,7 @@ func (q *Queries) ListFailedAlertWebhooks(ctx context.Context, arg ListFailedAle
 			&i.LastError,
 			&i.CreatedAt,
 			&i.AlertOver,
+			&i.Superseded,
 		); err != nil {
 			return nil, err
 		}
@@ -2487,7 +2797,7 @@ SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id, 
 FROM alert_history ah
 LEFT JOIN vehicles v ON v.id = ah.vehicle_id
 LEFT JOIN LATERAL (
-    SELECT id, payload
+    SELECT id, payload, created_at
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
       AND status != 'failed'
@@ -2501,7 +2811,7 @@ LEFT JOIN LATERAL (
               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
           )
       )
-    ORDER BY id DESC
+    ORDER BY created_at DESC, id DESC
     LIMIT 1
 ) awo ON true
 WHERE ah.cleared_at IS NULL
@@ -2510,11 +2820,17 @@ WHERE ah.cleared_at IS NULL
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
         AND (
-            (c.alert_history_id = ah.id AND (awo.id IS NULL OR c.id > awo.id))
+            (
+                c.alert_history_id = ah.id
+                AND (
+                    awo.id IS NULL
+                    OR (c.created_at, c.id) > (awo.created_at, awo.id)
+                )
+            )
             OR (
                 c.alert_history_id IS NULL
                 AND awo.id IS NOT NULL
-                AND c.id > awo.id
+                AND (c.created_at, c.id) > (awo.created_at, awo.id)
                 AND c.payload->>'kind' = ah.kind
                 AND (c.payload->>'trip_id')::bigint = ah.trip_id
                 AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
@@ -2567,7 +2883,7 @@ func (q *Queries) ListOpenAlertHistory(ctx context.Context) ([]ListOpenAlertHist
 }
 
 const listOpenRiderNotices = `-- name: ListOpenRiderNotices :many
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE ended_at IS NULL AND (ends_at IS NULL OR ends_at > $1)
 ORDER BY starts_at, id
@@ -2596,6 +2912,8 @@ func (q *Queries) ListOpenRiderNotices(ctx context.Context, now pgtype.Timestamp
 			&i.EndedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Language,
+			&i.Translations,
 		); err != nil {
 			return nil, err
 		}
@@ -2628,6 +2946,102 @@ func (q *Queries) ListPendingRideBatches(ctx context.Context) ([]PendingPosition
 			&i.Records,
 			&i.Progress,
 			&i.RetainedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecentAlertWebhooks = `-- name: ListRecentAlertWebhooks :many
+SELECT id, event_id, alert_history_id, event_type, payload, status, attempts,
+  next_attempt_at, last_error, created_at, delivered_at,
+  EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  ) AS alert_over,
+  EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  ) AS superseded
+FROM alert_webhook_outbox
+WHERE ($1::text IS NULL OR status = $1::text)
+  AND ($2::text IS NULL OR payload->>'kind' = $2::text)
+  AND (
+      $3::text IS NULL
+      OR payload->>'gtfs_trip_id' = $3::text
+      OR ($4::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = $4::bigint)
+  )
+ORDER BY created_at DESC, id DESC
+LIMIT $6 OFFSET $5
+`
+
+type ListRecentAlertWebhooksParams struct {
+	Status      pgtype.Text
+	Kind        pgtype.Text
+	GtfsTripID  pgtype.Text
+	TripID      pgtype.Int8
+	OffsetCount int32
+	LimitCount  int32
+}
+
+type ListRecentAlertWebhooksRow struct {
+	ID             int64
+	EventID        string
+	AlertHistoryID pgtype.Int8
+	EventType      string
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	NextAttemptAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	DeliveredAt    pgtype.Timestamptz
+	AlertOver      bool
+	Superseded     bool
+}
+
+// Keep the WHERE predicate identical to CountRecentAlertWebhooks.
+func (q *Queries) ListRecentAlertWebhooks(ctx context.Context, arg ListRecentAlertWebhooksParams) ([]ListRecentAlertWebhooksRow, error) {
+	rows, err := q.db.Query(ctx, listRecentAlertWebhooks,
+		arg.Status,
+		arg.Kind,
+		arg.GtfsTripID,
+		arg.TripID,
+		arg.OffsetCount,
+		arg.LimitCount,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecentAlertWebhooksRow
+	for rows.Next() {
+		var i ListRecentAlertWebhooksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.AlertHistoryID,
+			&i.EventType,
+			&i.Payload,
+			&i.Status,
+			&i.Attempts,
+			&i.NextAttemptAt,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.DeliveredAt,
+			&i.AlertOver,
+			&i.Superseded,
 		); err != nil {
 			return nil, err
 		}
@@ -2901,8 +3315,9 @@ type ListTrailsRow struct {
 // driven and capped at 10000 points of its own. This bounded batch query is
 // used by Analytics and ClaimTripsToLearn; the trip-detail page uses the
 // paginated ListTripLocationPage query below. ClaimTripsToLearn repeats the
-// window below to tell whether a trail reaches its trip's end: change both
-// together.
+// window below to tell whether a trail reaches its trip's end. Keep eligibility
+// in sync with ClaimTripsToLearn, ListTripLocationPage,
+// ListTripLocationTimestampCounts and ListTripLocationExport.
 // Trail derivation per spec §4.5: location_points.trip_id is a client string,
 // not trips.id, so trail points are matched by vehicle + driver + time window.
 // A live point is in the window when it was recorded after the trip started
@@ -2938,6 +3353,132 @@ func (q *Queries) ListTrails(ctx context.Context, tripIds []int64) ([]ListTrails
 		if err := rows.Scan(
 			&i.TripRecordID,
 			&i.LocationPointID,
+			&i.Latitude,
+			&i.Longitude,
+			&i.Bearing,
+			&i.Speed,
+			&i.Accuracy,
+			&i.Timestamp,
+			&i.TripID,
+			&i.ReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTripAlerts = `-- name: ListTripAlerts :many
+SELECT kind, route_id, raised_at, cleared_at
+FROM alert_history
+WHERE trip_id = $1
+  AND raised_at BETWEEN $2 AND $3
+  AND kind <> 'not_started'
+ORDER BY raised_at, id
+`
+
+type ListTripAlertsParams struct {
+	TripID    int64
+	StartedAt pgtype.Timestamptz
+	EndedAt   pgtype.Timestamptz
+}
+
+type ListTripAlertsRow struct {
+	Kind      string
+	RouteID   string
+	RaisedAt  pgtype.Timestamptz
+	ClearedAt pgtype.Timestamptz
+}
+
+// A not_started alert names the vehicle's preceding trip even though it
+// concerns the next scheduled trip.
+func (q *Queries) ListTripAlerts(ctx context.Context, arg ListTripAlertsParams) ([]ListTripAlertsRow, error) {
+	rows, err := q.db.Query(ctx, listTripAlerts, arg.TripID, arg.StartedAt, arg.EndedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTripAlertsRow
+	for rows.Next() {
+		var i ListTripAlertsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.RouteID,
+			&i.RaisedAt,
+			&i.ClearedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTripLocationExport = `-- name: ListTripLocationExport :many
+SELECT lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = $1
+  AND lp.timestamp BETWEEN $2::bigint AND $3::bigint
+ORDER BY lp.timestamp DESC, lp.received_at DESC, lp.id DESC
+LIMIT $4
+`
+
+type ListTripLocationExportParams struct {
+	TripID        int64
+	FromTimestamp int64
+	ToTimestamp   int64
+	PageLimit     int32
+}
+
+type ListTripLocationExportRow struct {
+	Latitude   float64
+	Longitude  float64
+	Bearing    pgtype.Float8
+	Speed      pgtype.Float8
+	Accuracy   pgtype.Float8
+	Timestamp  int64
+	TripID     string
+	ReceivedAt pgtype.Timestamptz
+}
+
+// A bounded CSV export of a single trip, newest reports first. Use the same
+// vehicle, driver and live/backlog time window as ListTripLocationPage.
+func (q *Queries) ListTripLocationExport(ctx context.Context, arg ListTripLocationExportParams) ([]ListTripLocationExportRow, error) {
+	rows, err := q.db.Query(ctx, listTripLocationExport,
+		arg.TripID,
+		arg.FromTimestamp,
+		arg.ToTimestamp,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTripLocationExportRow
+	for rows.Next() {
+		var i ListTripLocationExportRow
+		if err := rows.Scan(
 			&i.Latitude,
 			&i.Longitude,
 			&i.Bearing,
@@ -3004,8 +3545,8 @@ type ListTripLocationPageRow struct {
 }
 
 // One bounded page of a single trip's eligible location reports. Keep the
-// eligibility predicates in sync with ListTrails: a trip's points are derived
-// by vehicle, driver and the live/backlog time window, not location_points.trip_id.
+// eligibility predicates in sync with ListTrails, ListTripLocationExport and
+// ListTripLocationTimestampCounts.
 func (q *Queries) ListTripLocationPage(ctx context.Context, arg ListTripLocationPageParams) ([]ListTripLocationPageRow, error) {
 	rows, err := q.db.Query(ctx, listTripLocationPage,
 		arg.TripID,
@@ -3071,7 +3612,8 @@ type ListTripLocationTimestampCountsRow struct {
 // Counts eligible location reports per timestamp second for a single trip,
 // ordered chronologically, so long trips can be partitioned into bounded CSV
 // windows without loading every full location row into memory. Keep the
-// eligibility predicates in sync with ListTrails and ListTripLocationPage.
+// eligibility predicates in sync with ListTrails, ListTripLocationPage and
+// ListTripLocationExport.
 func (q *Queries) ListTripLocationTimestampCounts(ctx context.Context, tripID int64) ([]ListTripLocationTimestampCountsRow, error) {
 	rows, err := q.db.Query(ctx, listTripLocationTimestampCounts, tripID)
 	if err != nil {
@@ -3219,11 +3761,12 @@ func (q *Queries) ListTripSpans(ctx context.Context, arg ListTripSpansParams) ([
 const listUnsentClearedAlertHistory = `-- name: ListUnsentClearedAlertHistory :many
 SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id,
        ah.raised_at, ah.cleared_at,
+       awo.created_at AS raised_event_created_at,
        COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label
 FROM alert_history ah
 LEFT JOIN vehicles v ON v.id = ah.vehicle_id
 JOIN LATERAL (
-    SELECT id, payload
+    SELECT id, payload, created_at
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
       AND status != 'failed'
@@ -3237,7 +3780,7 @@ JOIN LATERAL (
               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
           )
       )
-    ORDER BY id DESC
+    ORDER BY created_at DESC, id DESC
     LIMIT 1
 ) awo ON true
 WHERE ah.cleared_at IS NOT NULL
@@ -3245,14 +3788,14 @@ WHERE ah.cleared_at IS NOT NULL
       SELECT 1
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
-        AND c.id > awo.id
+        AND (c.created_at, c.id) > (awo.created_at, awo.id)
         AND c.alert_history_id = ah.id
   )
   AND NOT EXISTS (
       SELECT 1
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
-        AND c.id > awo.id
+        AND (c.created_at, c.id) > (awo.created_at, awo.id)
         AND c.alert_history_id IS NULL
         AND c.payload->>'kind' = ah.kind
         AND (c.payload->>'trip_id')::bigint = ah.trip_id
@@ -3261,7 +3804,7 @@ WHERE ah.cleared_at IS NOT NULL
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
       WHERE later.event_type = 'raised'
-        AND later.id > awo.id
+        AND (later.created_at, later.id) > (awo.created_at, awo.id)
         AND later.payload->>'kind' = ah.kind
         AND (later.payload->>'trip_id')::bigint = ah.trip_id
         AND later.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
@@ -3270,15 +3813,16 @@ ORDER BY ah.cleared_at
 `
 
 type ListUnsentClearedAlertHistoryRow struct {
-	ID           int64
-	Kind         string
-	VehicleID    string
-	TripID       int64
-	GtfsTripID   string
-	RouteID      string
-	RaisedAt     pgtype.Timestamptz
-	ClearedAt    pgtype.Timestamptz
-	VehicleLabel string
+	ID                   int64
+	Kind                 string
+	VehicleID            string
+	TripID               int64
+	GtfsTripID           string
+	RouteID              string
+	RaisedAt             pgtype.Timestamptz
+	ClearedAt            pgtype.Timestamptz
+	RaisedEventCreatedAt pgtype.Timestamptz
+	VehicleLabel         string
 }
 
 // Finds alerts that were cleared in alert_history but whose cleared webhook
@@ -3305,6 +3849,7 @@ func (q *Queries) ListUnsentClearedAlertHistory(ctx context.Context) ([]ListUnse
 			&i.RouteID,
 			&i.RaisedAt,
 			&i.ClearedAt,
+			&i.RaisedEventCreatedAt,
 			&i.VehicleLabel,
 		); err != nil {
 			return nil, err
@@ -3461,6 +4006,38 @@ func (q *Queries) ListUsersByVehicle(ctx context.Context, vehicleID string) ([]U
 	return items, nil
 }
 
+const listVehicleIdentities = `-- name: ListVehicleIdentities :many
+SELECT id, label, agency_tag
+FROM vehicles
+WHERE id = ANY($1::TEXT[])
+`
+
+type ListVehicleIdentitiesRow struct {
+	ID        string
+	Label     string
+	AgencyTag string
+}
+
+func (q *Queries) ListVehicleIdentities(ctx context.Context, ids []string) ([]ListVehicleIdentitiesRow, error) {
+	rows, err := q.db.Query(ctx, listVehicleIdentities, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListVehicleIdentitiesRow
+	for rows.Next() {
+		var i ListVehicleIdentitiesRow
+		if err := rows.Scan(&i.ID, &i.Label, &i.AgencyTag); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVehicles = `-- name: ListVehicles :many
 SELECT id, label, agency_tag, active, created_at, updated_at
 FROM vehicles
@@ -3571,7 +4148,8 @@ const markAlertWebhookDelivered = `-- name: MarkAlertWebhookDelivered :exec
 UPDATE alert_webhook_outbox
 SET status = 'delivered',
     delivered_at = $1,
-    attempts = $2
+    attempts = $2,
+    claimed_until = NULL
 WHERE id = $3
 `
 
@@ -3583,6 +4161,22 @@ type MarkAlertWebhookDeliveredParams struct {
 
 func (q *Queries) MarkAlertWebhookDelivered(ctx context.Context, arg MarkAlertWebhookDeliveredParams) error {
 	_, err := q.db.Exec(ctx, markAlertWebhookDelivered, arg.DeliveredAt, arg.Attempts, arg.ID)
+	return err
+}
+
+const markAlertWebhookOutboxAttemptsPruned = `-- name: MarkAlertWebhookOutboxAttemptsPruned :exec
+UPDATE alert_webhook_outbox
+SET attempts_pruned_at = GREATEST(attempts_pruned_at, $1)
+WHERE id = ANY($2::bigint[])
+`
+
+type MarkAlertWebhookOutboxAttemptsPrunedParams struct {
+	PrunedAt pgtype.Timestamptz
+	Ids      []int64
+}
+
+func (q *Queries) MarkAlertWebhookOutboxAttemptsPruned(ctx context.Context, arg MarkAlertWebhookOutboxAttemptsPrunedParams) error {
+	_, err := q.db.Exec(ctx, markAlertWebhookOutboxAttemptsPruned, arg.PrunedAt, arg.Ids)
 	return err
 }
 
@@ -3610,6 +4204,32 @@ UPDATE trips SET arrivals_learned_at = now() WHERE id = ANY($1::bigint[])
 func (q *Queries) MarkTripsLearned(ctx context.Context, ids []int64) error {
 	_, err := q.db.Exec(ctx, markTripsLearned, ids)
 	return err
+}
+
+const pruneAlertWebhookAttempts = `-- name: PruneAlertWebhookAttempts :many
+DELETE FROM alert_webhook_attempts
+WHERE started_at < $1
+RETURNING outbox_id
+`
+
+func (q *Queries) PruneAlertWebhookAttempts(ctx context.Context, cutoff pgtype.Timestamptz) ([]int64, error) {
+	rows, err := q.db.Query(ctx, pruneAlertWebhookAttempts, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var outbox_id int64
+		if err := rows.Scan(&outbox_id); err != nil {
+			return nil, err
+		}
+		items = append(items, outbox_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pruneDeliveredAlertWebhooks = `-- name: PruneDeliveredAlertWebhooks :execrows
@@ -3673,6 +4293,45 @@ func (q *Queries) RaiseAlert(ctx context.Context, arg RaiseAlertParams) (int64, 
 	return id, err
 }
 
+const recordAlertWebhookAttemptRetryDecision = `-- name: RecordAlertWebhookAttemptRetryDecision :one
+UPDATE alert_webhook_attempts
+SET retry_decision  = $1,
+    next_attempt_at = $2
+WHERE attempt_key = $3
+  AND outcome <> 'in_progress'
+  AND retry_decision IS NULL
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at
+`
+
+type RecordAlertWebhookAttemptRetryDecisionParams struct {
+	RetryDecision pgtype.Text
+	NextAttemptAt pgtype.Timestamptz
+	AttemptKey    string
+}
+
+func (q *Queries) RecordAlertWebhookAttemptRetryDecision(ctx context.Context, arg RecordAlertWebhookAttemptRetryDecisionParams) (AlertWebhookAttempt, error) {
+	row := q.db.QueryRow(ctx, recordAlertWebhookAttemptRetryDecision, arg.RetryDecision, arg.NextAttemptAt, arg.AttemptKey)
+	var i AlertWebhookAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.AttemptKey,
+		&i.OutboxID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.DurationMs,
+		&i.HttpStatus,
+		&i.Outcome,
+		&i.FailureReason,
+		&i.RetryAfterMs,
+		&i.RetryAfterClamped,
+		&i.RetryDecision,
+		&i.NextAttemptAt,
+	)
+	return i, err
+}
+
 const recordImportConfirmation = `-- name: RecordImportConfirmation :execrows
 INSERT INTO import_confirmations (signature, expires_at)
 VALUES ($1, $2)
@@ -3696,17 +4355,12 @@ func (q *Queries) RecordImportConfirmation(ctx context.Context, arg RecordImport
 
 const releaseClaimedAlertWebhooks = `-- name: ReleaseClaimedAlertWebhooks :exec
 UPDATE alert_webhook_outbox
-SET next_attempt_at = $1
-WHERE id = ANY($2::BIGINT[]) AND status = 'pending'
+SET claimed_until = NULL
+WHERE id = ANY($1::BIGINT[]) AND status = 'pending'
 `
 
-type ReleaseClaimedAlertWebhooksParams struct {
-	Now pgtype.Timestamptz
-	Ids []int64
-}
-
-func (q *Queries) ReleaseClaimedAlertWebhooks(ctx context.Context, arg ReleaseClaimedAlertWebhooksParams) error {
-	_, err := q.db.Exec(ctx, releaseClaimedAlertWebhooks, arg.Now, arg.Ids)
+func (q *Queries) ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, releaseClaimedAlertWebhooks, ids)
 	return err
 }
 
@@ -3715,11 +4369,13 @@ UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
+    claimed_until = NULL,
     last_error = ''
 WHERE alert_webhook_outbox.status = 'failed'
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
-      WHERE later.id > alert_webhook_outbox.id
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
         AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
@@ -3746,12 +4402,14 @@ UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
+    claimed_until = NULL,
     last_error = ''
 WHERE alert_webhook_outbox.id = $2
   AND alert_webhook_outbox.status = 'failed'
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
-      WHERE later.id > alert_webhook_outbox.id
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
         AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
@@ -3912,6 +4570,69 @@ func (q *Queries) SaveServiceDayTotals(ctx context.Context, arg SaveServiceDayTo
 	return err
 }
 
+const searchRideHistory = `-- name: SearchRideHistory :many
+SELECT id, rider_id, trip_id, start_date, route_id, vehicle_id, boarding_stop_id, destination_stop_id, status, state, corroborated, end_reason, points_total, points_matched, points_corroborated, points_contradicted, started_at, ended_at, updated_at FROM rides
+WHERE ($1::text = '' OR status = $1)
+  AND ($2::text = '' OR route_id = $2)
+  AND ($3::text = '' OR end_reason = $3)
+ORDER BY started_at DESC, id DESC
+LIMIT $5 OFFSET $4
+`
+
+type SearchRideHistoryParams struct {
+	Status    string
+	RouteID   string
+	EndReason string
+	RowOffset int32
+	RowLimit  int32
+}
+
+func (q *Queries) SearchRideHistory(ctx context.Context, arg SearchRideHistoryParams) ([]Ride, error) {
+	rows, err := q.db.Query(ctx, searchRideHistory,
+		arg.Status,
+		arg.RouteID,
+		arg.EndReason,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Ride
+	for rows.Next() {
+		var i Ride
+		if err := rows.Scan(
+			&i.ID,
+			&i.RiderID,
+			&i.TripID,
+			&i.StartDate,
+			&i.RouteID,
+			&i.VehicleID,
+			&i.BoardingStopID,
+			&i.DestinationStopID,
+			&i.Status,
+			&i.State,
+			&i.Corroborated,
+			&i.EndReason,
+			&i.PointsTotal,
+			&i.PointsMatched,
+			&i.PointsCorroborated,
+			&i.PointsContradicted,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setRiderTier = `-- name: SetRiderTier :exec
 UPDATE riders SET tier = $2 WHERE id = $1
 `
@@ -3966,6 +4687,42 @@ func (q *Queries) SetVehicleActive(ctx context.Context, arg SetVehicleActivePara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const startAlertWebhookAttempt = `-- name: StartAlertWebhookAttempt :one
+INSERT INTO alert_webhook_attempts (attempt_key, outbox_id, started_at)
+VALUES ($1, $2, $3)
+ON CONFLICT (attempt_key) DO NOTHING
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at
+`
+
+type StartAlertWebhookAttemptParams struct {
+	AttemptKey string
+	OutboxID   int64
+	StartedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) StartAlertWebhookAttempt(ctx context.Context, arg StartAlertWebhookAttemptParams) (AlertWebhookAttempt, error) {
+	row := q.db.QueryRow(ctx, startAlertWebhookAttempt, arg.AttemptKey, arg.OutboxID, arg.StartedAt)
+	var i AlertWebhookAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.AttemptKey,
+		&i.OutboxID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.DurationMs,
+		&i.HttpStatus,
+		&i.Outcome,
+		&i.FailureReason,
+		&i.RetryAfterMs,
+		&i.RetryAfterClamped,
+		&i.RetryDecision,
+		&i.NextAttemptAt,
+	)
+	return i, err
 }
 
 const startTrip = `-- name: StartTrip :one
@@ -4159,20 +4916,22 @@ func (q *Queries) UpdateRideProgress(ctx context.Context, arg UpdateRideProgress
 const updateRiderNotice = `-- name: UpdateRiderNotice :one
 UPDATE rider_notices
 SET effect = $2, cause = $3, header = $4, description = $5, url = $6, starts_at = $7, ends_at = $8,
-    updated_at = NOW()
+    updated_at = NOW(), language = $9, translations = $10
 WHERE id = $1
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 `
 
 type UpdateRiderNoticeParams struct {
-	ID          int64
-	Effect      string
-	Cause       string
-	Header      string
-	Description string
-	Url         string
-	StartsAt    pgtype.Timestamptz
-	EndsAt      pgtype.Timestamptz
+	ID           int64
+	Effect       string
+	Cause        string
+	Header       string
+	Description  string
+	Url          string
+	StartsAt     pgtype.Timestamptz
+	EndsAt       pgtype.Timestamptz
+	Language     string
+	Translations []byte
 }
 
 func (q *Queries) UpdateRiderNotice(ctx context.Context, arg UpdateRiderNoticeParams) (RiderNotice, error) {
@@ -4185,6 +4944,8 @@ func (q *Queries) UpdateRiderNotice(ctx context.Context, arg UpdateRiderNoticePa
 		arg.Url,
 		arg.StartsAt,
 		arg.EndsAt,
+		arg.Language,
+		arg.Translations,
 	)
 	var i RiderNotice
 	err := row.Scan(
@@ -4199,6 +4960,8 @@ func (q *Queries) UpdateRiderNotice(ctx context.Context, arg UpdateRiderNoticePa
 		&i.EndedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Language,
+		&i.Translations,
 	)
 	return i, err
 }

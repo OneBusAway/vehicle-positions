@@ -177,6 +177,31 @@ extension HistoryPoint {
     }
 }
 
+/// The answer to a history upload: how many of the batch's fixes the server
+/// skipped, as `invalid` or as too coarse (`ignored`). It has the rest.
+/// Its `saved` is left out here, as that is only those newly stored: a fix
+/// whose report or upload got through before, with the answer lost on the
+/// way back, is not in it.
+nonisolated struct HistoryUploaded: Sendable, Decodable, Equatable {
+    var invalid: Int = 0
+    var ignored: Int = 0
+
+    private enum CodingKeys: String, CodingKey {
+        case invalid
+        case ignored
+    }
+}
+
+extension HistoryUploaded {
+    /// In an extension, so the memberwise initializer stays. Older replies may
+    /// leave out a zero count, so absent fields default to 0.
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        invalid = try container.decodeIfPresent(Int.self, forKey: .invalid) ?? 0
+        ignored = try container.decodeIfPresent(Int.self, forKey: .ignored) ?? 0
+    }
+}
+
 nonisolated struct LoginRequest: Sendable, Encodable {
     var email: String
     var password: String
@@ -292,19 +317,8 @@ nonisolated struct MyTrip: Sendable, Decodable, Equatable, Identifiable {
     /// Nil while the trip runs.
     var endTime: Date?
 
-    nonisolated struct Route: Sendable, Decodable, Equatable {
-        var shortName: String
-        var longName: String
-        var color: String
-        var textColor: String
-
-        private enum CodingKeys: String, CodingKey {
-            case color
-            case shortName = "short_name"
-            case longName = "long_name"
-            case textColor = "text_color"
-        }
-    }
+    /// Matches the schedule's route summary returned alongside trip geometry.
+    typealias Route = RouteSummary
 
     private enum CodingKeys: String, CodingKey {
         case id, route, headsign

@@ -101,7 +101,8 @@ class ShapeGeometry private constructor(val points: List<GeoPoint>) {
         val (i, t) = segmentAt(along)
         val a = points[i]
         val b = points[i + 1]
-        return GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+        val lon = a.lon + t * wrapLongitude(b.lon - a.lon)
+        return GeoPoint(a.lat + t * (b.lat - a.lat), wrapLongitude(lon))
     }
 
     /** The bearing of the segment containing [along]. */
@@ -149,7 +150,7 @@ class ShapeGeometry private constructor(val points: List<GeoPoint>) {
 
     /** [p] in metres in the shape's equirectangular projection. */
     private fun local(p: GeoPoint): Pair<Double, Double> = Pair(
-        (p.lon - origin.lon) * cosLat * Geo.METRES_PER_DEGREE,
+        wrapLongitude(p.lon - origin.lon) * cosLat * Geo.METRES_PER_DEGREE,
         (p.lat - origin.lat) * Geo.METRES_PER_DEGREE,
     )
 
@@ -175,6 +176,9 @@ class ShapeGeometry private constructor(val points: List<GeoPoint>) {
             if (points.size < 2) null else ShapeGeometry(points.toList())
     }
 }
+
+/** The shortest signed longitude in degrees. */
+private fun wrapLongitude(degrees: Double): Double = Math.IEEEremainder(degrees, 360.0)
 
 /** Whether dists[i] is no greater than its neighbours. */
 private fun isLocalMin(dists: DoubleArray, i: Int): Boolean {

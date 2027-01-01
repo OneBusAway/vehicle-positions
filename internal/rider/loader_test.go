@@ -3,11 +3,13 @@ package rider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -98,15 +100,22 @@ func TestLoadIndex_ErrorLeavesOutTheURL(t *testing.T) {
 	defer srv.Close()
 
 	feeds := append(failingFeeds(t),
-		failingFeed{"no usable trips", withCredentials(srv.URL + "/no-trips.zip"), srv.URL + "/no-trips.zip", "no usable trips"},
-		failingFeed{"not a zip", withCredentials(srv.URL + "/bad.zip"), srv.URL + "/bad.zip", "not a valid zip file"},
+		failingFeed{name: "no usable trips", address: withCredentials(srv.URL + "/no-trips.zip"), shown: srv.URL + "/no-trips.zip", reason: "no usable trips"},
+		failingFeed{name: "not a zip", address: withCredentials(srv.URL + "/bad.zip"), shown: srv.URL + "/bad.zip", reason: "not a valid zip file"},
 		// Read as a path, being neither http:// nor https://.
-		failingFeed{"upper case scheme", "HTTPS://secret:secret@feed.example/gtfs.zip?api_key=secret", "https://feed.example/gtfs.zip", "no such file"},
+		failingFeed{name: "upper case scheme", address: "HTTPS://secret:secret@feed.example/gtfs.zip?api_key=secret", shown: "https://feed.example/gtfs.zip", reason: "rider: read GTFS file"},
 	)
 	for _, feed := range feeds {
 		t.Run(feed.name, func(t *testing.T) {
 			_, err := LoadIndex(context.Background(), feed.address, http.DefaultClient, fixtureLoadedAt)
 			require.Error(t, err)
+			if feed.errIs != nil {
+				assert.ErrorIs(t, err, feed.errIs)
+			}
+			if feed.name == "upper case scheme" {
+				var errno syscall.Errno
+				assert.ErrorAs(t, err, &errno)
+			}
 			assert.Contains(t, err.Error(), feed.shown)
 			assert.Contains(t, err.Error(), feed.reason)
 			assert.NotContains(t, err.Error(), "secret")
@@ -118,7 +127,7 @@ func TestLoadIndex_ErrorNamesTheFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.zip")
 	_, err := LoadIndex(context.Background(), path, nil, fixtureLoadedAt)
 	assert.ErrorIs(t, err, os.ErrNotExist)
-	assert.EqualError(t, err, `rider: read GTFS file "`+path+`": no such file or directory`)
+	assert.EqualError(t, err, fmt.Sprintf("rider: read GTFS file %q: %s", path, syscall.ENOENT.Error()))
 }
 
 func TestRefresher_SwapsOnSuccessKeepsOnFailure(t *testing.T) {

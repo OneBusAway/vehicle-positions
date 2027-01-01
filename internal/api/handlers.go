@@ -95,7 +95,7 @@ func HandlePostLocation(st model.LocationStore, tracker *tracking.Tracker, rl *a
 		}
 
 		if !tracker.UpdateAuthorized(&loc, authorizedAt) {
-			slog.Info("vehicle removed while its report was processed; not publishing it", "vehicle_id", loc.VehicleID)
+			slog.Info("vehicle or trip removed while its report was processed; not publishing it", "vehicle_id", loc.VehicleID)
 		}
 
 		httpx.WriteJSON(w, http.StatusCreated, map[string]string{"status": "ok"})

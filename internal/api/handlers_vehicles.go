@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -89,21 +90,15 @@ type vehicleListResponse struct {
 // separate count query, as HandleListTrips does.
 func HandleListVehicles(st store.VehiclePager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		limit, offset, ok := httpx.ParseListPageParams(w, r)
+		limit, offset, q, ok := httpx.ParseListSearchParams(w, r)
 		if !ok {
 			return
 		}
 
 		query := r.URL.Query()
-		q := query.Get("q")
-		if err := httpx.ValidateListQuery(q); err != nil {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-
 		vehicles, err := st.ListVehiclesPage(r.Context(), store.VehicleFilter{
 			IncludeInactive: true,
-			AgencyTag:       query.Get("agency_tag"),
+			AgencyTag:       strings.TrimSpace(query.Get("agency_tag")),
 			Q:               q,
 			// Fetch one extra row to detect whether results were truncated at limit.
 			Limit:  int32(limit) + 1,
@@ -115,13 +110,7 @@ func HandleListVehicles(st store.VehiclePager) http.HandlerFunc {
 			return
 		}
 
-		hasMore := len(vehicles) > limit
-		if hasMore {
-			vehicles = vehicles[:limit]
-		}
-		if vehicles == nil {
-			vehicles = make([]store.VehicleResponse, 0)
-		}
+		vehicles, hasMore := httpx.TrimListPage(vehicles, limit)
 
 		httpx.WriteJSON(w, http.StatusOK, vehicleListResponse{
 			Count:    len(vehicles),
@@ -167,6 +156,11 @@ func HandleUpsertVehicle(store store.VehicleManager) http.HandlerFunc {
 		if !httpx.DecodeJSONBody(w, r, &req, 8<<10) {
 			return
 		}
+
+		// A stray space makes an agency tag the filter can't match, and a
+		// whitespace-only label would hide the id shown in its place.
+		req.Label = strings.TrimSpace(req.Label)
+		req.AgencyTag = strings.TrimSpace(req.AgencyTag)
 
 		if err := req.Validate(); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

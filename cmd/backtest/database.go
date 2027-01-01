@@ -37,9 +37,10 @@ func loadSchedule(ctx context.Context, st tripStore, now time.Time) (*rider.Inde
 
 // endedRun is an ended driver trip the schedule can date.
 type endedRun struct {
-	id       int64
-	trip     *rider.TripInfo
-	dayStart time.Time
+	id              int64
+	trip            *rider.TripInfo
+	dayStart        time.Time
+	timetableOrigin time.Time
 }
 
 // endedRuns is the database's ended driver trips, the earliest service day
@@ -79,7 +80,8 @@ func listEndedRuns(ctx context.Context, st tripStore, ix *rider.Index, maxShapeD
 		}
 		// RunServiceDate's date is one.
 		dayStart, _ := rider.ServiceDayStart(date, ix.Timezone())
-		ended.runs = append(ended.runs, endedRun{id: t.ID, trip: trip, dayStart: dayStart})
+		origin, _ := trip.TimetableOrigin(dayStart, t.StartTime)
+		ended.runs = append(ended.runs, endedRun{id: t.ID, trip: trip, dayStart: dayStart, timetableOrigin: origin})
 	}
 	// Trips come by when they started, and one that starts after midnight
 	// may be of the day before.
@@ -103,7 +105,7 @@ func (e *endedRuns) all(ctx context.Context) iter.Seq[arrivals.Run] {
 			}
 			for _, run := range batch {
 				reached := arrivals.Reached(run.trip, trails[run.id], e.maxShapeDistance)
-				if !yield(arrivals.Run{Trip: run.trip, DayStart: run.dayStart, Reached: reached}) {
+				if !yield(arrivals.Run{Trip: run.trip, DayStart: run.dayStart, TimetableOrigin: run.timetableOrigin, Reached: reached}) {
 					return
 				}
 			}

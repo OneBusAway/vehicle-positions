@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -30,7 +31,7 @@ func (s *ViewerPagesStore) GetNotice(_ context.Context, id int64) (*notices.Noti
 	}}, nil
 }
 
-func (s *ViewerPagesStore) ListEndedNotices(_ context.Context, now time.Time, _, _ int) ([]notices.Notice, error) {
+func (s *ViewerPagesStore) SearchEndedNotices(_ context.Context, now time.Time, _ string, _, _ int) ([]notices.Notice, error) {
 	end := now.Add(-time.Hour)
 	return []notices.Notice{{ID: 2, Draft: notices.Draft{
 		Effect: "STOP_MOVED", Cause: notices.UnknownCause, Header: "Stop ST1 has moved", Description: "It is 50 m on.",
@@ -115,6 +116,25 @@ func (s *ViewerPagesStore) ListAuditEntries(_ context.Context, _ audit.AuditFilt
 		Before: json.RawMessage(`{"label":"Bus One","agency_tag":"","active":true}`),
 		After:  json.RawMessage(`{"label":"Bus 1","agency_tag":"","active":true}`),
 	}}, nil
+}
+
+func (s *ViewerPagesStore) GetAlertWebhookOutbox(_ context.Context, id int64) (alerting.WebhookOutboxEntry, error) {
+	return alerting.WebhookOutboxEntry{
+		ID:        id,
+		EventID:   "evt-viewer-1",
+		EventType: "raised",
+		Payload:   []byte(`{"event":"raised","kind":"quiet","vehicle_id":"bus-1","vehicle_label":"Bus 1"}`),
+		Status:    "failed",
+		Attempts:  1,
+		CreatedAt: time.Now().Add(-5 * time.Minute),
+	}, nil
+}
+
+func (s *ViewerPagesStore) ListAlertWebhookAttempts(_ context.Context, outboxID int64, _, _ int) (alerting.WebhookAttemptPage, error) {
+	return alerting.WebhookAttemptPage{
+		OutboxID: outboxID,
+		Attempts: []alerting.WebhookAttempt{},
+	}, nil
 }
 
 // ServeAs sends method path through h as role: the JSON API with a bearer

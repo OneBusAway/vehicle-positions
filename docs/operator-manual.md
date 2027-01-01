@@ -128,7 +128,8 @@ Below the tiles:
 - **Location reports, last hour** is a bar for each minute: the reports the
   server accepted, with any it rejected stacked on them in amber.
 - The last card is three lines. **Feed** says how many times the feed was
-  fetched in the last hour and when it last was. **Schedule** says how many
+  fetched in the last hour and when it last was. **Schedule** shows when
+  published service ends and warns when less than a week remains. It also says how many
   routes and trips your GTFS schedule has and when it was loaded. **Rider
   mode** says whether it is on. Each opens its page.
 
@@ -215,8 +216,11 @@ contact; it is a database query, not a button.
 such as **11 drivers and 1 admin**, or **11 drivers, 1 admin and 2 viewers**
 once there are viewers. Its columns are **Name** (with the email
 under it), **Role**, **Status**, **May drive** (how many vehicles are
-assigned) and **Actions**. Search by name or email, or show one role, with the
-controls above the list.
+assigned), **Last seen** and **Actions**. Search by name or email, or show one
+role, with the controls above the list. To follow up on new accounts and
+review dormant accounts, filter by **No sign-in recorded**, **Seen in the
+last 30 days**, or **Seen more than 30 days ago**. The time reflects the last
+successful sign-in or session refresh recorded for the account.
 
 There are three roles:
 
@@ -356,6 +360,9 @@ or an account from **Active** to **Deactivated**.
 
 - The chips above the list show one kind of row: **Vehicles**, **Accounts**,
   **Trips**, **API keys** or **Sign-ins**.
+- **From** and **Through** filter to dates in the schedule's timezone, or UTC
+  when no schedule is loaded. Both dates are included, and either one can stand
+  alone. **Clear dates** returns to the current object or account's full history.
 - Click the object in a row to see its whole history, or an email to see
   everything that account did.
 - **Sign-in by** and **Sign-out by** name the account; click the name to see
@@ -431,6 +438,15 @@ server refuses (`403 driver is not assigned to this vehicle`) and the app shows
 vehicle** button. The server checks the assignment on every location report
 too, which is why **Remove** refuses while the driver is on a trip on that
 vehicle: the trip would keep running with every report refused.
+
+### Export vehicle assignments
+
+Open **Drivers and users** and choose **Export assignments** to download
+one row per saved driver-to-vehicle assignment. The CSV includes names,
+email addresses, vehicle labels and agency tags. The active columns show
+which driver accounts and vehicles are deactivated, so you can reconcile
+dispatch rosters without opening each account separately. Admins and
+viewers can download the same roster.
 
 ### Many at once: import a CSV file
 
@@ -515,8 +531,8 @@ takes about ten minutes. Before you start, make sure the driver has an account
      the first trip, the routes that phone has driven appear at the top under
      **Recent**; this is what most drivers will use day to day. If a route the
      driver needs is missing, tell your IT contact: a route is listed only if
-     the GTFS feed gives at least one of its trips a shape (the line drawn on
-     the map).
+     the GTFS feed gives at least one of its trips stop times, and either a
+     shape (the line drawn on the map) or two stops with a location.
    - **Choose a run** shows that route's runs for today as a departure board:
      each run's start time over where it is headed, with a line at the current
      time. When the schedule gives the route two directions, a switch at the top
@@ -661,7 +677,9 @@ on it.
   that needs no look is a small dot; zoom in and they are markers again.
 - The buttons along the top show **All**, then **Needs attention** when
   anything does, then each route, each with how many vehicles it has. Pick one
-  to show only those.
+  to show only those. When a reporting vehicle has an **Agency tag**, the
+  map also offers that filter. It narrows the markers, list and route counts
+  to the selected depot or operator, and can be combined with a route.
 - **Vehicles** lists them by route, what needs attention first, each with
   where it is heading, its speed in km/h and how old its last report is (or
   why it needs a look: **Quiet 4 min**, **Off route 7 min**). With more than 40
@@ -677,13 +695,20 @@ on it.
   bunched vehicle how far behind the vehicle ahead it is running (**Gap**:
   **1 min behind 12, every 10 min**), its
   driver, GTFS trip, speed and heading, with **Follow** (keep it in view),
-  **Open trip** and **Vehicle**. **Schedule** is left out until the vehicle
+  **Open trip** and **Vehicle**. The card and list show **Occupancy** when
+  the latest report includes the driver's choice, while the vehicle is
+  still reporting. **Schedule** is left out until the vehicle
   has left its first stop, while it is off its route, past its last stop, or
   quiet, and on a trip run from the GTFS frequencies. It can differ from
   **Trips** and the trip's page, which say how it stood at the last stop it
   passed. It also draws its trip's route
   and stops, with a larger, bolder ring on the stop the card names. **Esc**
   closes it.
+- A vehicle's details page has a **Live map** link. Picking a vehicle also
+  puts its ID in the map's address, which you can share with another staff
+  member. If the linked vehicle has dropped off the map, it opens when the
+  next report arrives. Close its card or use **Show all vehicles** to return
+  to the fleet.
 - The buttons on the right open the list, make the map full screen, fit every
   vehicle in view, and zoom in and out.
 - If nothing is reporting the map says **No vehicles are reporting**, with
@@ -777,7 +802,9 @@ An alert clears by itself when the vehicle reports again, moves on, comes
 back to its route or drops back from the vehicle ahead, and when its trip ends. Once an alert clears it moves to
 **Cleared**, below the open ones, newest first, with when it was raised, when
 it cleared and how long it lasted. Pick a kind above that list to see only
-those, and **Next** for older ones. A position the phone is unsure of (a poor
+those, and **Next** for older ones. Opened from one route's page in
+**Analytics**, the list shows only that route, until you pick **All routes**.
+A position the phone is unsure of (a poor
 GPS fix) neither raises nor clears **Off route**. The page reloads
 every 30 seconds. The count beside **Alerts** in the menu, and on the bell at
 the top, is on every page and keeps itself current.
@@ -820,11 +847,42 @@ To set it up in Slack:
 6. Send it to your IT contact and ask them to set `ALERT_WEBHOOK_URL` to it and
    `PUBLIC_URL` to the address you open this site at, and restart the server
    (see [`configuration.md`](configuration.md#alert-webhook)).
+7. Once the server has restarted, open **Alerts**, press **Send test post** in
+   the **Webhook** card, and confirm that the test message arrives in the
+   channel.
 
 In the Slack app on each dispatcher's phone, set the channel's notifications to
 all new messages, so every alert rings. Google Chat works the same way with a
 space's webhook. In Microsoft Teams, your IT contact sets up a Workflows flow
 that posts the alert's text to a channel.
+
+Under the webhook status on **Alerts**, **Recent Deliveries** lists the alert
+posts saved in the outbox, newest first, covering the posts kept by the
+webhook retention period (everything by default). Each row shows the alert,
+whether the post is **Delivered**, **Failed** or **Pending**, how many
+attempts were made, the last error (or `—`), and when it was queued, with the
+delivered time or next scheduled retry underneath. Failed posts that are still
+current show a **Retry** button, and **Retry all** appears while any failed
+post can be sent again. Use the status and alert-kind buttons, or search by
+numeric trip ID or GTFS trip ID, to narrow the list; changing a filter returns
+to the first page while keeping your **Cleared** alerts filters. Opening a page
+past the end shows the last page. The total reads **500+ total** when more
+than 500 posts match, though paging still reaches older posts past the first
+500, and if deliveries cannot be loaded the section says so instead of looking
+empty.
+
+Each row in **Recent Deliveries** has a **Details** link that opens a
+read-only delivery timeline for that outbox entry, including when webhook sending
+is currently disabled. The page separates **Current outbox state** (the event ID,
+summary, status, queued/delivered/next-attempt times, and the current outbox
+attempt counter) from **Attempt history** (retained HTTP delivery attempts,
+newest first, showing each attempt's ID and key, start and completion times,
+duration, outcome, HTTP status, sanitized failure label, accepted `Retry-After`
+and clamping, and the retry decision recorded for that attempt). A manual retry
+resets the outbox attempt counter without removing retained attempt history.
+Unfinished attempts show an unknown outcome, missing retry decisions are shown
+as unrecorded, and older attempts may be absent if pruned or if they predated
+attempt history tracking (even when no pruning marker is recorded).
 
 ### Trips and trails
 
@@ -832,8 +890,11 @@ that posts the alert's text to a channel.
 Each row shows **Trip**, **Vehicle**, **Driver**, **Route**, **Started**,
 **Ended**, **Status** and **Actions**. Show **All**, **Running** or
 **Completed** trips with the buttons above the list, pick one vehicle from the
-dropdown (**All vehicles**), or search by driver, route or trip id, then click
-**Apply**.
+dropdown (**All vehicles**), or search by driver, route or trip id. Deactivated
+vehicles are at the end of the dropdown, so you can still find their trips.
+**From** and **Through** filter by when a trip started on the agency's
+clock and include both dates. Leave either date blank for an open-ended
+range. Click **Apply**.
 
 Click a trip to open its page, below, with the route it drove on a map.
 
@@ -867,11 +928,16 @@ agency's clock, which the page names (UTC if the schedule is not loaded).
 - The map draws the trail in the route's colour over the trip's route in
   grey, with its stops. A dashed line is a gap: more than 5 minutes (the
   staleness threshold) with no report. The marker starts on the last report.
+  Each selected report shows the phone's GPS accuracy when recorded. The
+  dashed blue circle shows that radius around the recorded position, including
+  while playback moves the vehicle marker between reports.
 - Under the map is the trip drawn as a line from its first report to its
   last, with a tick for each stop, a hatched stretch for each gap and the
   vehicle's speed above it. **Play** replays the trip at **1x**, **10x** or
   **60x**. Drag along the line, or use the arrow keys, to step through the
-  reports one at a time. The replay needs JavaScript; the rest of the page
+  reports one at a time. **Replay** beside a passed stop pauses playback and
+  shows the recorded position closest to when the vehicle passed that stop.
+  The replay needs JavaScript; the rest of the page
   does not.
 - **Stops** starts with the trip's scheduled times and, once the trip is over,
   how it left the first stop and reached the last. Then it lists each stop
@@ -892,6 +958,9 @@ agency's clock, which the page names (UTC if the schedule is not loaded).
   trip started with only a route has no stop list.
 - **Gaps in reports** lists each gap's times, and **Show** goes to it on the
   map.
+- **Recorded alerts** on a completed trip lists the alerts raised on that run,
+  with their start, clear time and duration, so you can compare them with the
+  replay and stop times.
 - **Download CSV** saves the trip's reports. One file holds at most 1,000, so
   a longer trip comes in parts, each named by its times.
 - An open page of an active trip adds new reports every 10 seconds.
@@ -925,14 +994,22 @@ To write one, click **New notice**:
 2. **What it covers.** **Whole network**, or **Routes and stops**: click each
    route, and add stops by name or by clicking them on the map. Where several
    routes call at a stop, the stop's row lets you choose every route or only
-   one. The map draws exactly what you have chosen.
+   one. A station with active platforms also appears as one choice. A station
+   notice reaches each platform with scheduled trips and can be limited to
+   platforms a single route serves. The map marks the selected stops and
+   stations.
 3. **When service is affected.** Leave **From** empty to start now. Give
    **Until**, or tick **Until further notice** if you do not know the end: a
    wrong end is worse than none. Times are in your schedule's timezone.
 4. **Header.** One line that says what and where, up to 120 characters. It is
    all a rider sees in a notification.
 5. **Description.** What riders should do instead, up to 1,200 characters.
-6. **Cause** and, if you have a page about it, a **Link**.
+6. **Notice languages** lets you add up to three translations of the header
+   and description. Use language tags such as `en` or `es-MX`. The main
+   language comes from your schedule unless you enter it on the form. It
+   must be set when adding translations to a schedule that names none.
+   The preview shows the main text. Rider apps can select a translation.
+7. **Cause** and, if you have a page about it, a **Link**.
 
 Beside the fields, **What riders will see** shows the notice as you type, and
 **Reach** counts the routes, stops and scheduled trips it touches, for up to
@@ -951,7 +1028,9 @@ takes it out of the feed whatever its planned end, after asking **End this
 notice now?** An ended notice cannot be changed or started again. It moves to
 **Ended**, which says how each one ended, **Ran to its end** or **Ended by an
 admin**, and **Use again** starts a new notice from it with the times left
-empty. **History** lists who wrote, changed and ended a notice.
+empty. **History** lists who wrote, changed and ended a notice. Search in
+**Ended** to find words in archived titles or descriptions across all
+pages. The search leaves current and upcoming notices visible.
 
 #### Printing it for the stops
 
@@ -1066,7 +1145,8 @@ that ran it (**Not run** if none), how it left the first stop and reached the
 last, and its own on-time share. Inside the on-time window a stop says **On
 time** with the difference beside it; outside it, how early or late.
 **Replay** opens the trip's page, with its time at every stop. **All routes**
-goes back.
+goes back. The route's **Alerts** section shows alerts raised on that service
+day, broken down by kind, with how many are still open and the times to clear.
 
 A route with frequent service also gets **Bunched** and **Long gaps** tiles
 and a card for each direction, such as **Runs to Downtown**, listing its runs
@@ -1087,8 +1167,10 @@ runs ran, such as **every 10 min, 06:00 to 22:00: 41 of 96 runs**. A
 timetabled trip is listed in both places when it is part of the frequent
 service.
 
-**Download CSV**, on a single day, saves that day's route rows as a
-spreadsheet. Today's figures are worked out afresh at most once a minute, so
+**Download CSV** saves the selected day or the selected 7- or 28-day period.
+Period downloads contain one row per route and service day with scheduled
+service, including gap counts and excess wait time. Today's figures are
+worked out afresh at most once a minute, so
 they fill in as the day goes on. A past day is worked out once its service has
 ended and then kept in memory until the server next reloads the schedule,
 daily by default, so points a phone uploads late from its offline queue count
@@ -1346,12 +1428,40 @@ vehicles reporting, the reports and the fetches a minute. A vehicle counts once
 in each minute the server accepted a live report from it; a phone uploading
 positions it saved offline does not count. It reloads every minute.
 
-Below them, **Last 24 hours** draws the same three charts an hour at a time,
+**Schedule geometry**, under the tiles, appears only when some trips in your
+GTFS schedule have no usable shape, the line in `shapes.txt` that a vehicle
+follows along the streets. For those trips the server draws straight lines from
+stop to stop instead, a **stop-derived shape**. The card says how many of the
+schedule's trips have one, and lists each route with any: **Indexed trips** is
+how many of the route's trips the server loaded, and **Stop-derived shapes** is
+how many of those have no shape of their own.
+
+Drivers can still pick and run these trips, and their vehicles still show on
+the **Live map** and in the feed. But the real route curves away from the
+straight lines, so the server does not work out how far along the trip the
+vehicle is. For these trips:
+
+- **Live map** leaves out **Schedule**, and the feed gives no delay and no
+  predicted arrivals.
+- **Alerts** never shows the vehicle as **Off route** or **Bunched**. **Gone
+  quiet**, **Not moving** and **Not started** still work.
+- **Analytics** counts the stops it would judge as **No report**, so the trip
+  adds nothing to **On time**. It has no gaps of its own, and a gap between two
+  other vehicles is **unknown** if this one could have passed between them.
+
+To fix it, ask whoever maintains your GTFS feed to publish a shape for each trip
+on the routes listed: its points in `shapes.txt`, and its `shape_id` in
+`trips.txt`. The card goes away once the server has loaded a schedule where
+every trip has one.
+
+Below the charts, **Last 24 hours** draws the same three an hour at a time,
 and **7 days** beside it switches to the last week. **Show the last 24 hours
-hour by hour** opens a row for each hour, newest first. Each hour is saved in
-the database once it closes, and the hour in progress when the server stops,
-so a restart keeps them; a crash loses what the hour in progress had counted,
-and an hour the server was not running in shows zeros. The minutes and the
+hour by hour** opens a row for each hour, newest first. **Download hourly
+CSV** exports those counts for the selected period with UTC timestamps,
+oldest first. The last row is marked as in progress. Each hour is saved in
+the database when it closes. The server also saves changes to the hour in
+progress every minute and when it stops, so a crash keeps the latest saved
+counts. An hour the server was not running in shows zeros. The minutes and the
 **Since the server started** column are kept in memory only: a restart starts
 them again, and the page says when counting began. When your IT contact sets
 `LOCATION_RETENTION_PERIOD`, the saved hours older than it are deleted with the
@@ -1470,7 +1580,8 @@ the page says so and names the setting that turns it on. When it is on:
   rider whose position a trusted feed agrees with is **Confirmed**. Your own
   drivers' positions always count as trusted.
 - **Rides**: every ride, newest first, 50 to a page; **In progress** and
-  **Ended** show only those. Each shows the trip and route the rider picked,
+  **Ended** show only those. Enter a **Route ID** or choose an end reason to
+  narrow the history before paging. Each shows the trip and route the rider picked,
   whether the ride is **Pending** (not enough matching positions yet),
   **Verified** or **Rejected**, and how many of its positions matched. For a ride in progress, **Riders on trip** counts the
   riders whose recent positions count for that trip, **In the feed** marks a

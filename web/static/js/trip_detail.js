@@ -8,6 +8,13 @@
   const byId = id => document.getElementById(id);
 
   const cfg = JSON.parse(dataEl.textContent);
+  // Align all replay layers to the same copy of the map at the antimeridian.
+  // Keep the reference once reports arrive so a late upload cannot shift the view.
+  let referenceLongitude = cfg.shape[0]?.[1] ?? cfg.stops[0]?.lon;
+  function mapLongitude(lon) {
+    return referenceLongitude == null ? lon : lon + 360 * Math.round((referenceLongitude - lon) / 360);
+  }
+  const shape = cfg.shape.map(([lat, lon]) => [lat, mapLongitude(lon)]);
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   // The route's colour is the feed's; it reaches a style only as six hex digits.
   const color = /^#[0-9a-fA-F]{6}$/.test(cfg.color) ? cfg.color : "#3B6939";
@@ -17,12 +24,12 @@
   byId("trip-in").addEventListener("click", () => map.zoomIn());
   byId("trip-out").addEventListener("click", () => map.zoomOut());
 
-  if (cfg.shape.length > 1) {
-    L.polyline(cfg.shape, { color: "#8E918F", weight: 4, opacity: 0.7, interactive: false }).addTo(map);
+  if (shape.length > 1) {
+    L.polyline(shape, { color: "#8E918F", weight: 4, opacity: 0.7, interactive: false }).addTo(map);
   }
   const stopIcon = L.divIcon({ className: "", html: '<div class="stop-marker"></div>', iconSize: [12, 12], iconAnchor: [6, 6] });
   cfg.stops.forEach(s => {
-    L.marker([s.lat, s.lon], { icon: stopIcon, keyboard: false })
+    L.marker([s.lat, mapLongitude(s.lon)], { icon: stopIcon, keyboard: false })
       // A stop name is the feed's text, never markup: a string tooltip
       // would be parsed as HTML.
       .bindTooltip(Object.assign(document.createElement("span"), { textContent: s.name }), { direction: "top", offset: [0, -6] })
@@ -39,6 +46,14 @@
     }),
     keyboard: false,
     zIndexOffset: 1000,
+  });
+  const accuracyCircle = L.circle([0, 0], {
+    radius: 0,
+    color: "#2C63A8",
+    weight: 2,
+    dashArray: "4 3",
+    fillOpacity: 0.14,
+    interactive: false,
   });
 
   const slider = byId("trip-slider");
@@ -71,7 +86,7 @@
   let fitted = false;
 
   function latLng(p) {
-    return [p.latitude, p.longitude];
+    return [p.latitude, mapLongitude(p.longitude)];
   }
 
   function isGap(a, b) {
@@ -89,6 +104,11 @@
   // Draw the route-coloured trail with a dark casing and dashed gaps.
   function drawTrail() {
     trailLayer.clearLayers();
+    if (!points.length) {
+      accuracyCircle.remove();
+      metaLabel.textContent = "";
+      return;
+    }
     let run = [];
     const flush = () => {
       if (run.length > 1) {
@@ -111,9 +131,12 @@
   function drawTimeline() {
     ticks.textContent = "";
     document.querySelectorAll("#trip-stops tr[data-passed]").forEach(row => {
+      const at = Number(row.dataset.passed);
+      const button = row.querySelector("button[data-replay-stop]");
+      if (button) button.disabled = at < points[0].reported_at || at > points[points.length - 1].reported_at;
       const tick = document.createElement("span");
       tick.className = "stop";
-      tick.style.left = along(Number(row.dataset.passed)) + "%";
+      tick.style.left = along(at) + "%";
       tick.title = row.dataset.stop;
       ticks.appendChild(tick);
     });
@@ -154,8 +177,10 @@
     const p = points[i];
     if (p.bearing != null) return p.bearing;
     const from = points[i - 1];
-    if (!from || (from.latitude === p.latitude && from.longitude === p.longitude)) return null;
-    const east = (p.longitude - from.longitude) * Math.cos((p.latitude * Math.PI) / 180);
+    if (!from) return null;
+    const deltaLon = mapLongitude(p.longitude) - mapLongitude(from.longitude);
+    if (from.latitude === p.latitude && deltaLon === 0) return null;
+    const east = deltaLon * Math.cos((p.latitude * Math.PI) / 180);
     return (Math.atan2(east, p.latitude - from.latitude) * 180) / Math.PI;
   }
 
@@ -166,6 +191,15 @@
     const time = clock.format(new Date(p.reported_at * 1000));
     let meta = "report " + (i + 1) + " of " + points.length;
     if (p.speed != null) meta += ", " + Math.round(p.speed * 3.6) + " km/h";
+    const hasAccuracy = Number.isFinite(p.accuracy) && p.accuracy >= 0;
+    const metres = Math.round(p.accuracy * 10) / 10;
+    meta += hasAccuracy ? ", GPS accuracy ±" + metres + " m" : ", GPS accuracy unavailable";
+    if (hasAccuracy && p.accuracy > 0) {
+      accuracyCircle.setLatLng(latLng(p)).setRadius(p.accuracy);
+      if (!map.hasLayer(accuracyCircle)) accuracyCircle.addTo(map);
+    } else {
+      accuracyCircle.remove();
+    }
     timeLabel.textContent = time;
     metaLabel.textContent = meta;
     slider.setAttribute("aria-valuetext", time + ", " + meta);
@@ -220,7 +254,8 @@
     let ll = latLng(a);
     if (!isGap(a, b) && b.reported_at > a.reported_at) {
       const f = (playClock - a.reported_at) / (b.reported_at - a.reported_at);
-      ll = [a.latitude + (b.latitude - a.latitude) * f, a.longitude + (b.longitude - a.longitude) * f];
+      const end = latLng(b);
+      ll = [ll[0] + (end[0] - ll[0]) * f, ll[1] + (end[1] - ll[1]) * f];
     }
     marker.setLatLng(ll);
     thumb.style.left = along(playClock) + "%";
@@ -249,18 +284,22 @@
     goTo(Number(slider.value));
   });
 
+  function nearestReport(at) {
+    let nearest = 0;
+    points.forEach((p, i) => {
+      if (Math.abs(p.reported_at - at) < Math.abs(points[nearest].reported_at - at)) nearest = i;
+    });
+    return nearest;
+  }
+
   // The line is spaced by time and the range input by report, so a pointer
   // on the line goes to the report nearest the time under it.
   function seek(e) {
     const box = line.getBoundingClientRect();
     const first = points[0].reported_at;
     const at = first + Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) * (points[points.length - 1].reported_at - first);
-    let nearest = 0;
-    points.forEach((p, i) => {
-      if (Math.abs(p.reported_at - at) < Math.abs(points[nearest].reported_at - at)) nearest = i;
-    });
     setPlaying(false);
-    goTo(nearest);
+    goTo(nearestReport(at));
   }
   line.addEventListener("pointerdown", e => {
     if (!points.length) return;
@@ -271,16 +310,21 @@
     if (line.hasPointerCapture(e.pointerId)) seek(e);
   });
 
-  // The gap list is drawn by the server and replaced on each refresh of an
-  // active trip, so its buttons are handled where they are clicked.
+  // Stop and gap controls are replaced when an active trip refreshes.
   document.addEventListener("click", e => {
-    const button = e.target.closest("[data-gap]");
-    if (!button || !points.length) return;
-    const i = Math.min(Number(button.dataset.gap), points.length - 1);
+    const button = e.target.closest("button[data-gap], button[data-replay-stop]");
+    if (!button || button.disabled || !points.length) return;
     setPlaying(false);
-    goTo(i);
-    const next = points[Math.min(i + 1, points.length - 1)];
-    VT.fly(map, [latLng(points[i]), latLng(next)], { padding: [60, 60], maxZoom: 17 });
+    if (button.hasAttribute("data-replay-stop")) {
+      const at = Number(button.closest("tr").dataset.passed);
+      goTo(nearestReport(at));
+      slider.focus({ preventScroll: true });
+    } else {
+      const i = Math.min(Number(button.dataset.gap), points.length - 1);
+      goTo(i);
+      const next = points[Math.min(i + 1, points.length - 1)];
+      VT.fly(map, [latLng(points[i]), latLng(next)], { padding: [60, 60], maxZoom: 17 });
+    }
     el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
   });
 
@@ -289,12 +333,16 @@
   function setPoints(fresh) {
     const following = !points.length || index >= points.length - 1;
     points = fresh;
+    referenceLongitude ??= points[0]?.longitude;
     drawTrail();
     const empty = points.length === 0;
     byId("trip-empty").hidden = !empty;
     slider.disabled = empty;
     playButton.disabled = empty;
-    if (empty) return;
+    if (empty) {
+      document.querySelectorAll("button[data-replay-stop]").forEach(button => { button.disabled = true; });
+      return;
+    }
     if (!fitted) fitView();
     drawTimeline();
     slider.max = String(points.length - 1);
@@ -385,7 +433,7 @@
     if (document.querySelector("dialog[open]")) return false;
     const focused = document.activeElement;
     let refocus = null;
-    ["trip-header", "trip-facts", "trip-stops", "trip-gaps"].forEach(id => {
+    ["trip-header", "trip-facts", "trip-stops", "trip-gaps", "trip-alerts"].forEach(id => {
       const fresh = doc.getElementById(id);
       const old = document.getElementById(id);
       if (!fresh || !old) return;
@@ -393,14 +441,14 @@
       old.replaceWith(fresh);
     });
     // The keyboard stays on the control it was on, not dropped to the page.
-    if (refocus) refocus.focus({ preventScroll: true });
     if (points.length) drawTimeline();
+    if (refocus) refocus.focus({ preventScroll: true });
     return true;
   }
 
   // Find the corresponding control in a refreshed section to restore focus.
   function twin(el, old, fresh) {
-    const key = e => [e.tagName, e.dataset.gap, e.form && e.form.getAttribute("action"), e.textContent.trim()].join("\n");
+    const key = e => [e.tagName, e.dataset.gap, e.dataset.replayStop, e.form && e.form.getAttribute("action"), e.textContent.trim()].join("\n");
     const want = key(el);
     const alike = root => [...root.querySelectorAll("a[href], button, input, select, textarea")].filter(e => key(e) === want);
     return alike(fresh)[alike(old).indexOf(el)] || null;
@@ -462,7 +510,7 @@
 
   // fitView shows the whole trail and the route's shape, when there is either.
   function fitView() {
-    const bounds = points.map(latLng).concat(cfg.shape);
+    const bounds = points.map(latLng).concat(shape);
     if (!bounds.length) return;
     map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16, animate: false });
     fitted = true;

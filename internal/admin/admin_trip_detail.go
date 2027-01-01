@@ -77,10 +77,12 @@ type tripDetail struct {
 	Note  string
 	Stops []tripStopRow
 	// Expected is set when a stop ahead has a predicted arrival.
-	Expected bool
-	Gaps     []tripGap
-	CSV      []tripCSVPart
-	Map      tripMap
+	Expected    bool
+	Gaps        []tripGap
+	Alerts      []tripAlertRow
+	AlertsError bool
+	CSV         []tripCSVPart
+	Map         tripMap
 
 	GapAfter    string
 	OnTimeEarly string
@@ -144,6 +146,13 @@ type tripGap struct {
 	Index int
 }
 
+type tripAlertRow struct {
+	Title   string
+	Raised  string
+	Cleared string
+	Lasted  string
+}
+
 // tripCSVPart is a link to download some of the trip's reports.
 type tripCSVPart struct {
 	URL   string
@@ -170,7 +179,7 @@ type tripMapStop struct {
 
 // tripDetailPage renders one driver trip: who drove it and when, its trail
 // over the trip's shape, when it passed each stop against the timetable, the
-// gaps in its reports, and links to download them.
+// gaps in its reports, recorded alerts on completed trips and download links.
 func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -195,7 +204,8 @@ func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ix := ui.reports.Index()
-	detail := newTripDetail(*trip, page.Points, ix, ui.reports.Settings(), ui.cfg.StalenessThreshold, time.Now())
+	now := time.Now()
+	detail := newTripDetail(*trip, page.Points, ix, ui.reports.Settings(), ui.cfg.StalenessThreshold, now)
 	detail.TrailTruncated = page.HasMore
 	if page.HasMore {
 		counts, err := ui.tripTrails.ListTripLocationTimestampCounts(r.Context(), id)
@@ -208,15 +218,41 @@ func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 		if ix != nil {
 			loc = ix.Timezone()
 		}
-		detail.CSV = tripCSVPartsFromCounts(trip.VehicleID, counts, loc)
+		detail.CSV = tripCSVPartsFromCounts(trip.ID, counts, loc)
 	}
 	detail.expect(ui.predictedArrivals(*trip))
+	if trip.EndTime != nil {
+		alerts, err := ui.tripAlerts.ListTripAlerts(r.Context(), id, trip.StartTime, *trip.EndTime)
+		if err != nil {
+			slog.Error("trip page: list recorded alerts", "trip_id", id, "error", err)
+			detail.AlertsError = true
+		} else {
+			detail.Alerts = newTripAlertRows(alerts, pageLocation(ix), now)
+		}
+	}
 	ui.renderAdmin(w, r, http.StatusOK, "trip_detail.html", map[string]interface{}{
 		"Title":   "Trip " + strconv.FormatInt(id, 10),
 		"Page":    "trips",
 		"Trip":    detail,
 		"MapFile": ui.mapFile,
 	})
+}
+
+func newTripAlertRows(alerts []store.RaisedAlert, loc *time.Location, now time.Time) []tripAlertRow {
+	clock := func(at time.Time) string {
+		return formatDay(at, loc, now) + " " + at.In(loc).Format("15:04:05")
+	}
+	rows := make([]tripAlertRow, 0, len(alerts))
+	for _, alert := range alerts {
+		title, _ := alertKindTitle(alert.Kind)
+		row := tripAlertRow{Title: cmp.Or(title, alert.Kind), Raised: clock(alert.RaisedAt)}
+		if alert.ClearedAt != nil {
+			row.Cleared = clock(*alert.ClearedAt)
+			row.Lasted = formatClearTime(alert.ClearedAt.Sub(alert.RaisedAt))
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // newTripDetail is the page for trip, whose reports are points in the order
@@ -244,7 +280,7 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 		Timezone:     loc.String(),
 		Stops:        make([]tripStopRow, 0),
 		Gaps:         tripGaps(points, gapAfter, loc),
-		CSV:          tripCSVParts(trip.VehicleID, points, loc),
+		CSV:          tripCSVParts(trip.ID, points, loc),
 		Map: tripMap{
 			TrailURL:   "/api/v1/admin/trips/" + strconv.FormatInt(trip.ID, 10) + "/locations",
 			Color:      defaultTrailColor,
@@ -289,7 +325,8 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 		return d
 	}
 	d.Headsign, d.BlockID = info.Headsign, info.BlockID
-	if date, ok := tracking.RunServiceDate(ix, info, trip.StartTime); ok {
+	date, hasRun := tracking.RunServiceDate(ix, info, trip.StartTime)
+	if hasRun {
 		// RunServiceDate writes the date in the layout it is parsed with here.
 		day, _ := time.Parse(model.GtfsDateLayout, date)
 		d.DriverURL = driverReportQuery{Date: day.Format(reporting.ReportDateLayout), Days: 1}.driverURL(trip.UserID)
@@ -324,23 +361,24 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 
 	y, m, dd := trip.StartTime.In(loc).Date()
 	startDay := time.Date(y, m, dd, 0, 0, 0, 0, time.UTC)
-	if startTime, headway := info.Run(ix.RunServiceDate(info, trip.StartTime), loc, trip.StartTime); headway || startTime != "" {
-		d.Note = fmt.Sprintf("Trip %s runs from the GTFS frequencies, so it has no timetable to compare with: the stops show when the vehicle passed them.", trip.GtfsTripID)
-		d.Stops = tripStopRows(info, fixes, reached, nil, loc, startDay)
-		return d
-	}
-	date, ok := tracking.RunServiceDate(ix, info, trip.StartTime)
-	if !ok {
+	if !hasRun {
 		d.Note = fmt.Sprintf("No run of trip %s is scheduled within %s of this trip's start, so it has no timetable to compare with: the stops show when the vehicle passed them.", trip.GtfsTripID, humanizeDuration(tracking.MaxRunGap))
 		d.Stops = tripStopRows(info, fixes, reached, nil, loc, startDay)
 		return d
 	}
-	// Both come from a date the index runs the trip on, so neither can fail.
+	// Keep the service date for display and shift the stop-time origin for
+	// exact frequency departures, as the live trip locator does.
 	dayStart, _ := rider.ServiceDayStart(date, loc)
 	day, _ := time.Parse(model.GtfsDateLayout, date)
+	origin, scheduled := info.TimetableOrigin(dayStart, trip.StartTime)
+	if !scheduled {
+		d.Note = fmt.Sprintf("Trip %s runs from the GTFS frequencies, so it has no timetable to compare with: the stops show when the vehicle passed them.", trip.GtfsTripID)
+		d.Stops = tripStopRows(info, fixes, reached, nil, loc, startDay)
+		return d
+	}
 
-	tr := reporting.NewTripReport(info, dayStart, []model.TripSummary{trip})
-	tr.SetEvaluation(reporting.EvaluateRuns(info, dayStart, [][]model.LocationPoint{points}, s))
+	tr := reporting.NewTripReport(info, origin, []model.TripSummary{trip})
+	tr.SetEvaluation(reporting.EvaluateRuns(info, origin, [][]model.LocationPoint{points}, s))
 	rep := &reporting.ServiceReport{
 		OnTimeEarlyS: int(s.OnTimeEarly / time.Second),
 		OnTimeLateS:  int(s.OnTimeLate / time.Second),
@@ -349,7 +387,7 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 	d.Timetable = true
 	d.clock = &tripClock{loc: loc, day: day, settings: s}
 	d.Summary = newReportTripRow(rep, tr, day)
-	d.Stops = tripStopRows(info, fixes, reached, &tripTimetable{dayStart: dayStart, settings: s}, loc, day)
+	d.Stops = tripStopRows(info, fixes, reached, &tripTimetable{origin: origin, settings: s}, loc, day)
 	d.summarizeStops(tr)
 	if info.ShapeFromStops {
 		d.Note = fmt.Sprintf("Trip %s has no shape in the GTFS schedule, so the vehicle can't be placed along it and every stop is unknown, as on the Reports page.", trip.GtfsTripID)
@@ -358,9 +396,9 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 }
 
 // summarizeStops fills what the header, the stat strip and the Stops card say
-// about the stops as a whole. The counts are tr's, the trip as the Analytics
-// page judges it, so the two pages cannot disagree; a stop with no report is
-// one the vehicle has gone past without being placed at it.
+// about the stops as a whole. The counts come from applying the Analytics
+// rules to this run's timetable. A stop with no report is one the vehicle
+// has gone past without being placed at it.
 func (d *tripDetail) summarizeStops(tr reporting.TripReport) {
 	judged := tr.StopsOnTime + tr.StopsEarly + tr.StopsLate
 	noReport := 0
@@ -434,10 +472,9 @@ func (d *tripDetail) expect(predicted []tracking.PredictedArrival) {
 	}
 }
 
-// tripTimetable is the run of a trip the stops are judged against: its
-// service day's start, and the on-time window.
+// tripTimetable holds the origin of this run's stop times and its on-time window.
 type tripTimetable struct {
-	dayStart time.Time
+	origin   time.Time
 	settings reporting.ReportSettings
 }
 
@@ -471,7 +508,7 @@ func tripStopRows(trip *rider.TripInfo, fixes []reporting.PlacedFix, reached flo
 			row.PassedAt = at.Unix()
 		}
 		if tt != nil {
-			row.Scheduled = formatScheduledTime(tt.dayStart.Add(due), loc, day)
+			row.Scheduled = formatScheduledTime(tt.origin.Add(due), loc, day)
 		}
 		if !passed && target > reached {
 			row.Ahead = true
@@ -479,7 +516,7 @@ func tripStopRows(trip *rider.TripInfo, fixes []reporting.PlacedFix, reached flo
 			continue
 		}
 		if tt != nil {
-			scheduled := tt.dayStart.Add(due)
+			scheduled := tt.origin.Add(due)
 			var seconds *int
 			if passed {
 				s := int(at.Sub(scheduled) / time.Second)
@@ -585,14 +622,14 @@ func tripGaps(points []model.LocationPoint, after time.Duration, loc *time.Locat
 }
 
 // tripCSVParts links the trip's reports, points in the order driven, to the
-// vehicle location export. One download holds at most api.MaxHistoryLimit
+// trip's location export. One download holds at most api.MaxHistoryLimit
 // reports, the newest of its window, so a longer trip is split into windows of
 // at most that many, each ending the second before the next begins. Reports
 // sent in the same second are never split between two windows, as a window
 // is whole seconds: a part ends before such a second, or, when the second
 // alone holds more than one download, after it, and that download is short
 // of the second's oldest reports. The export pages by nothing finer.
-func tripCSVParts(vehicleID string, points []model.LocationPoint, loc *time.Location) []tripCSVPart {
+func tripCSVParts(tripID int64, points []model.LocationPoint, loc *time.Location) []tripCSVPart {
 	counts := make([]store.TripTimestampCount, 0)
 	for _, p := range points {
 		if n := len(counts); n > 0 && counts[n-1].Timestamp == p.Timestamp {
@@ -601,10 +638,10 @@ func tripCSVParts(vehicleID string, points []model.LocationPoint, loc *time.Loca
 			counts = append(counts, store.TripTimestampCount{Timestamp: p.Timestamp, Count: 1})
 		}
 	}
-	return tripCSVPartsFromCounts(vehicleID, counts, loc)
+	return tripCSVPartsFromCounts(tripID, counts, loc)
 }
 
-func tripCSVPartsFromCounts(vehicleID string, counts []store.TripTimestampCount, loc *time.Location) []tripCSVPart {
+func tripCSVPartsFromCounts(tripID int64, counts []store.TripTimestampCount, loc *time.Location) []tripCSVPart {
 	parts := make([]tripCSVPart, 0)
 	for start := 0; start < len(counts); {
 		total := counts[start].Count
@@ -624,7 +661,7 @@ func tripCSVPartsFromCounts(vehicleID string, counts []store.TripTimestampCount,
 			"limit":  {strconv.Itoa(api.MaxHistoryLimit)},
 		}
 		parts = append(parts, tripCSVPart{
-			URL:   "/api/v1/admin/vehicles/" + url.PathEscape(vehicleID) + "/locations?" + q.Encode(),
+			URL:   "/api/v1/admin/trips/" + strconv.FormatInt(tripID, 10) + "/locations?" + q.Encode(),
 			Label: reportClock(model.LocationPoint{Timestamp: from}, loc) + " to " + reportClock(model.LocationPoint{Timestamp: counts[end-1].Timestamp}, loc),
 		})
 		start = end

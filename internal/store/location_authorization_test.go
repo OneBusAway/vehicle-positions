@@ -25,4 +25,5 @@ func TestStore_AuthorizeLocation_SetsTripStart(t *testing.T) {
 	require.NoError(t, store.AuthorizeLocation(ctx, loc))
 	require.False(t, trip.StartTime.IsZero())
 	assert.True(t, loc.TripStartedAt.Equal(trip.StartTime), "got %v, the trip started at %v", loc.TripStartedAt, trip.StartTime)
+	assert.Equal(t, trip.ID, loc.ServerTripID)
 }

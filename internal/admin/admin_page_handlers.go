@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -37,9 +38,17 @@ type AdminUIConfig struct {
 	Enabled            bool
 	TrustProxy         bool
 	StalenessThreshold time.Duration
+	ScheduleRefresh    func() ScheduleRefreshStatus
 	// RiderStopURL is where the code on a stop's printed sheet goes when its
 	// notice has no link of its own.
 	RiderStopURL RiderStopURL
+}
+
+// ScheduleRefreshStatus is the outcome of the latest static schedule check.
+type ScheduleRefreshStatus struct {
+	CheckedAt time.Time
+	Failed    bool
+	FromCache bool
 }
 
 // adminStatsStore provides the aggregate counts shown on the admin
@@ -87,12 +96,18 @@ type apiKeyPageStore interface {
 	store.APIKeyCounter
 }
 
-// AlertWebhookAdminStore provides listing and retry operations for failed alert webhooks.
+// AlertWebhookAdminStore provides listing and retry operations for alert webhooks.
 type AlertWebhookAdminStore interface {
 	CountFailedAlertWebhooks(ctx context.Context) (int, error)
+	CountRetryableAlertWebhooks(ctx context.Context) (int, error)
 	ListFailedAlertWebhooks(ctx context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error)
+	CountRecentAlertWebhooks(ctx context.Context, filter alerting.WebhookDeliveryFilter) (int, error)
+	ListRecentAlertWebhooks(ctx context.Context, filter alerting.WebhookDeliveryFilter) ([]alerting.WebhookOutboxEntry, error)
+	GetAlertWebhookOutbox(ctx context.Context, id int64) (alerting.WebhookOutboxEntry, error)
+	ListAlertWebhookAttempts(ctx context.Context, outboxID int64, limit, offset int) (alerting.WebhookAttemptPage, error)
 	RetryFailedAlertWebhook(ctx context.Context, id int64) (int64, error)
 	RetryAllFailedAlertWebhooks(ctx context.Context) (int64, error)
+	RecordAlertWebhookTest(ctx context.Context, status int, plain string) error
 }
 
 // AdminUI owns the parsed templates and dependencies for all admin pages.
@@ -114,6 +129,7 @@ type AdminUI struct {
 	trips          model.TripLister
 	tripEnder      store.TripByIDEnder
 	tripTrails     api.TripTrailStore
+	tripAlerts     store.TripAlertLister
 	vehicles       store.VehicleManager
 	vehiclePager   store.VehiclePager
 	userPager      store.UserPager
@@ -121,6 +137,7 @@ type AdminUI struct {
 	vehicleCreator store.VehicleCreator
 	userManager    userManager
 	assignments    assignmentManager
+	roster         store.AssignmentRosterLister
 	importer       store.CSVImporter
 	apiKeys        apiKeyPageStore
 	auditLog       audit.AuditLogLister
@@ -129,6 +146,7 @@ type AdminUI struct {
 	noticeStore    noticePageStore
 	rider          RiderPageSource
 	rides          store.RideLister
+	rideHistory    store.RideHistorySearcher
 	rideDays       store.RideDayCounter
 	tokenChecker   store.TokenChecker
 	tokenRevoker   store.TokenRevoker
@@ -153,6 +171,7 @@ type SiteStore interface {
 	model.TripLister
 	store.TripByIDEnder
 	api.TripTrailStore
+	store.TripAlertLister
 	store.VehicleManager
 	store.VehiclePager
 	store.UserPager
@@ -160,12 +179,14 @@ type SiteStore interface {
 	store.VehicleCreator
 	userManager
 	assignmentManager
+	store.AssignmentRosterLister
 	store.CSVImporter
 	apiKeyPageStore
 	audit.AuditLogLister
 	AlertWebhookAdminStore
 	noticePageStore
 	store.RideLister
+	store.RideHistorySearcher
 	store.RideDayCounter
 	store.TokenChecker
 	store.TokenRevoker
@@ -201,6 +222,7 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		trips:          store,
 		tripEnder:      store,
 		tripTrails:     store,
+		tripAlerts:     store,
 		vehicles:       store,
 		vehiclePager:   store,
 		userPager:      store,
@@ -208,6 +230,7 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		vehicleCreator: store,
 		userManager:    store,
 		assignments:    store,
+		roster:         store,
 		importer:       store,
 		apiKeys:        store,
 		auditLog:       store,
@@ -216,6 +239,7 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		noticeStore:    store,
 		rider:          api.RiderOff{},
 		rides:          store,
+		rideHistory:    store,
 		rideDays:       store,
 		tokenChecker:   store,
 		tokenRevoker:   store,
@@ -254,7 +278,10 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("GET /admin/dashboard", protect(http.HandlerFunc(ui.dashboardPage)))
 	mux.Handle("GET /admin/map", protect(http.HandlerFunc(ui.mapPage)))
 	mux.Handle("GET /admin/alerts", protect(http.HandlerFunc(ui.alertsPage)))
+	mux.Handle("GET /admin/alerts/cleared.csv", protect(http.HandlerFunc(ui.clearedAlertsExport)))
 	mux.Handle("POST /admin/alerts/webhooks/retry-all", protect(http.HandlerFunc(ui.retryAllAlertWebhooks)))
+	mux.Handle("POST /admin/alerts/webhooks/test", protect(http.HandlerFunc(ui.testAlertWebhook)))
+	mux.Handle("GET /admin/alerts/webhooks/{id}", protect(http.HandlerFunc(ui.alertWebhookDetailPage)))
 	mux.Handle("POST /admin/alerts/webhooks/{id}/retry", protect(http.HandlerFunc(ui.retryAlertWebhook)))
 	mux.Handle("GET /admin/vehicles", protect(http.HandlerFunc(ui.vehiclesPage)))
 	mux.Handle("GET /admin/vehicles/new", protect(http.HandlerFunc(ui.vehicleNewPage)))
@@ -264,6 +291,7 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("POST /admin/vehicles/{id}/deactivate", protect(http.HandlerFunc(ui.vehicleDeactivate)))
 	mux.Handle("POST /admin/vehicles/{id}/activate", protect(http.HandlerFunc(ui.vehicleActivate)))
 	mux.Handle("GET /admin/users", protect(http.HandlerFunc(ui.usersPage)))
+	mux.Handle("GET /admin/users/assignments.csv", protect(http.HandlerFunc(ui.assignmentExport)))
 	mux.Handle("GET /admin/users/new", protect(http.HandlerFunc(ui.userNewPage)))
 	mux.Handle("POST /admin/users", protect(http.HandlerFunc(ui.userCreate)))
 	mux.Handle("GET /admin/users/{id}/edit", protect(http.HandlerFunc(ui.userEditPage)))
@@ -283,6 +311,7 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("GET /admin/reports/drivers", protect(http.HandlerFunc(ui.reportDriversPage)))
 	mux.Handle("GET /admin/reports/drivers/{id}", protect(http.HandlerFunc(ui.reportDriverPage)))
 	mux.Handle("GET /admin/health", protect(http.HandlerFunc(ui.healthPage)))
+	mux.Handle("GET /admin/health/hourly.csv", protect(http.HandlerFunc(ui.healthHourlyExport)))
 	mux.Handle("GET /admin/rider", protect(http.HandlerFunc(ui.riderPage)))
 	mux.Handle("POST /admin/trips/{id}/end", protect(http.HandlerFunc(ui.tripEnd)))
 	mux.Handle("GET /admin/api-keys", protect(http.HandlerFunc(ui.apiKeysPage)))
@@ -505,10 +534,20 @@ func (ui *AdminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/trips/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 		return
 	}
+	vehicleID := r.URL.Query().Get("vehicle_id")
+	if len(vehicleID) > model.MaxVehicleIDLength || !model.VehicleIDPattern.MatchString(vehicleID) {
+		vehicleID = ""
+	}
+	var vehicleLabel string
+	if vehicleID != "" {
+		vehicleLabel = ui.vehicleLabel(r.Context(), vehicleID)
+	}
 	ui.renderAdmin(w, r, http.StatusOK, "map.html", map[string]interface{}{
-		"Title":      "Live map",
-		"Page":       "map",
-		"QuietAfter": int(ui.alerts.Settings().QuietAfter / time.Second),
+		"Title":        "Live map",
+		"FocusVehicle": vehicleID,
+		"FocusLabel":   vehicleLabel,
+		"Page":         "map",
+		"QuietAfter":   int(ui.alerts.Settings().QuietAfter / time.Second),
 		// The on-time window, so the card calls a vehicle early, late or on
 		// time as the trip page and the Trips list do
 		// (reporting.ReportSettings.Verdict). The page names them
@@ -520,6 +559,20 @@ func (ui *AdminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// vehicleLabel is what the live map calls the vehicle id: its label, or the
+// id when it has none, as the live answer names it. The map works without the
+// label, so a failed read is logged and the id stands in for it too.
+func (ui *AdminUI) vehicleLabel(ctx context.Context, id string) string {
+	v, err := ui.vehicles.GetVehicle(ctx, id)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Error("map: get linked vehicle", "vehicle_id", id, "error", err)
+		}
+		return id
+	}
+	return cmp.Or(v.Label, id)
+}
+
 // humanizeAge renders how long ago t was, the one way every admin page writes
 // an age: "just now", then whole seconds, minutes and hours.
 func humanizeAge(t time.Time) string {
@@ -529,6 +582,8 @@ func humanizeAge(t time.Time) string {
 // ageText is humanizeAge for an age already worked out.
 func ageText(age time.Duration) string {
 	switch {
+	case age < -model.MaxTimestampSkew:
+		return humanizeDuration(-age) + " ahead"
 	case age < 2*time.Second:
 		return "just now"
 	case age < time.Minute:
@@ -594,6 +649,15 @@ func newPagerCount(n int, one, many string) pagerCount {
 	return pagerCount{N: n, Text: countOf(n, one, many)}
 }
 
+// searchProblem is why a list page refuses the search q, or "". The API's
+// message calls it q, a name the page does not show.
+func searchProblem(q string) string {
+	if httpx.ValidateListQuery(q) != nil {
+		return fmt.Sprintf("Search must be at most %d characters", httpx.MaxFieldLength)
+	}
+	return ""
+}
+
 // adminPageOffset converts a page number into the SQL offset for a page of
 // adminPageSize rows. maxAdminPage keeps the result well inside int32, the
 // offset type the paged store queries take.
@@ -650,27 +714,29 @@ func vehiclesPageURL(f store.VehicleFilter, page int) string {
 // driver (if any) from the active-trips map. Rows are ordered newest-first
 // by the store. Inactive vehicles are hidden unless ?include_inactive=1 is
 // set; that filter runs in SQL so a page holds a full page of rows.
+// A search that is refused is shown with its error, over an empty list.
 func (ui *AdminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
 
-	q := query.Get("q")
-	if err := httpx.ValidateListQuery(q); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
+	q := strings.TrimSpace(query.Get("q"))
 	page := adminPageNumber(query)
 
 	filter := store.VehicleFilter{
 		IncludeInactive: query.Get("include_inactive") == "1",
-		AgencyTag:       query.Get("agency_tag"),
+		AgencyTag:       strings.TrimSpace(query.Get("agency_tag")),
 		Q:               q,
 		Limit:           adminPageSize + 1,
 		Offset:          int32(adminPageOffset(page)),
 	}
 
-	vehicles, err := ui.vehiclePager.ListVehiclesPage(ctx, filter)
-	if err != nil {
+	status := http.StatusOK
+	var vehicles []store.VehicleResponse
+	var err error
+	problem := searchProblem(q)
+	if problem != "" {
+		status = http.StatusBadRequest
+	} else if vehicles, err = ui.vehiclePager.ListVehiclesPage(ctx, filter); err != nil {
 		slog.Error("vehicles: list vehicles page", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -729,10 +795,11 @@ func (ui *AdminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 	toggled := filter
 	toggled.IncludeInactive = !filter.IncludeInactive
 
-	ui.renderAdminWithAlerts(w, r, http.StatusOK, "vehicles.html", map[string]interface{}{
+	ui.renderAdminWithAlerts(w, r, status, "vehicles.html", map[string]interface{}{
 		"Title":             "Vehicles",
 		"Page":              "vehicles",
 		"Headline":          vehiclesHeadline(total, ui.fleetNow(alerts).Reporting),
+		"Error":             problem,
 		"Total":             total,
 		"Filtered":          filter.Q != "" || filter.AgencyTag != "",
 		"Vehicles":          rows,
@@ -833,8 +900,8 @@ func (ui *AdminUI) vehicleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PostFormValue("id")
-	label := r.PostFormValue("label")
-	agencyTag := r.PostFormValue("agency_tag")
+	label := strings.TrimSpace(r.PostFormValue("label"))
+	agencyTag := strings.TrimSpace(r.PostFormValue("agency_tag"))
 
 	if err := api.ValidateNewVehicleID(id); err != nil {
 		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error(), ErrorField: "id"})
@@ -887,8 +954,8 @@ func (ui *AdminUI) vehicleUpdate(w http.ResponseWriter, r *http.Request) {
 		ui.renderVehicleForm(w, r, http.StatusBadRequest, vehicleFormData{IsEdit: true, ID: id, Error: "Invalid form submission."})
 		return
 	}
-	label := r.PostFormValue("label")
-	agencyTag := r.PostFormValue("agency_tag")
+	label := strings.TrimSpace(r.PostFormValue("label"))
+	agencyTag := strings.TrimSpace(r.PostFormValue("agency_tag"))
 
 	if err := api.ValidateVehicleText(label, agencyTag); err != nil {
 		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{IsEdit: true, ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error()})
@@ -986,6 +1053,9 @@ func usersPageURL(f store.UserFilter, page int) string {
 	if f.Q != "" {
 		v.Set("q", f.Q)
 	}
+	if f.Seen != "" {
+		v.Set("seen", f.Seen)
+	}
 	if f.ActiveOnly {
 		v.Set("active", "1")
 	}
@@ -1000,18 +1070,20 @@ func usersPageURL(f store.UserFilter, page int) string {
 // store's query surface simple (no bulk "counts by user" query needed just
 // for this list). Paging the list bounds it further: at most adminPageSize
 // lookups per request, whatever the table holds.
+// A search that is refused is shown with its error, over an empty list.
 func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
 
-	q := query.Get("q")
-	if err := httpx.ValidateListQuery(q); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
+	q := strings.TrimSpace(query.Get("q"))
 	role := query.Get("role")
 	if !model.ValidUserRoleFilter(role) {
 		http.Error(w, "role must be driver, admin or viewer", http.StatusBadRequest)
+		return
+	}
+	seen := query.Get("seen")
+	if !model.ValidUserSeenFilter(seen) {
+		http.Error(w, "seen must be never, recent or older", http.StatusBadRequest)
 		return
 	}
 	page := adminPageNumber(query)
@@ -1019,13 +1091,19 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	filter := store.UserFilter{
 		Role:       role,
 		Q:          q,
+		Seen:       seen,
 		ActiveOnly: query.Get("active") == "1",
 		Limit:      adminPageSize + 1,
 		Offset:     int32(adminPageOffset(page)),
 	}
 
-	users, err := ui.userPager.ListUsersPage(ctx, filter)
-	if err != nil {
+	status := http.StatusOK
+	var users []store.UserResponse
+	var err error
+	problem := searchProblem(q)
+	if problem != "" {
+		status = http.StatusBadRequest
+	} else if users, err = ui.userPager.ListUsersPage(ctx, filter); err != nil {
 		slog.Error("users: list users page", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -1091,16 +1169,18 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	toggled := filter
 	toggled.ActiveOnly = !filter.ActiveOnly
 
-	ui.renderAdmin(w, r, http.StatusOK, "users.html", map[string]interface{}{
+	ui.renderAdmin(w, r, status, "users.html", map[string]interface{}{
 		"Title":           "Drivers and users",
 		"Page":            "users",
 		"Headline":        usersHeadline(drivers, admins, viewers),
+		"Error":           problem,
 		"Users":           rows,
 		"Role":            filter.Role,
 		"Roles":           roles,
 		"Q":               filter.Q,
+		"Seen":            filter.Seen,
 		"ActiveOnly":      filter.ActiveOnly,
-		"Filtered":        filter.Role != "" || filter.Q != "" || filter.ActiveOnly,
+		"Filtered":        filter.Role != "" || filter.Q != "" || filter.Seen != "" || filter.ActiveOnly,
 		"Shown":           newPagerCount(len(rows), "account", "accounts"),
 		"PageNum":         page,
 		"HasMore":         hasMore,
@@ -1181,7 +1261,7 @@ func (ui *AdminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserForm(w, r, http.StatusBadRequest, userFormData{Error: "Invalid form submission."})
 		return
 	}
-	name := r.PostFormValue("name")
+	name := strings.TrimSpace(r.PostFormValue("name"))
 	email := r.PostFormValue("email")
 	password := r.PostFormValue("password")
 	role := r.PostFormValue("role")
@@ -1193,12 +1273,8 @@ func (ui *AdminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: err.Error(), ErrorField: "name"})
 		return
 	}
-	if email == "" {
-		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "email is required", ErrorField: "email"})
-		return
-	}
-	if !api.ValidEmail(email) {
-		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "email is not valid", ErrorField: "email"})
+	if err := api.ValidateUserEmail(email); err != nil {
+		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: err.Error(), ErrorField: "email"})
 		return
 	}
 	if err := auth.ValidatePassword(password); err != nil {
@@ -1328,7 +1404,7 @@ func (ui *AdminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserForm(w, r, http.StatusBadRequest, userFormData{IsEdit: true, ID: idStr, Error: "Invalid form submission."})
 		return
 	}
-	name := r.PostFormValue("name")
+	name := strings.TrimSpace(r.PostFormValue("name"))
 	email := r.PostFormValue("email")
 	role := r.PostFormValue("role")
 	password := r.PostFormValue("password")
@@ -1339,12 +1415,8 @@ func (ui *AdminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "name", err.Error())
 		return
 	}
-	if email == "" {
-		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "email", "email is required")
-		return
-	}
-	if !api.ValidEmail(email) {
-		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "email", "email is not valid")
+	if err := api.ValidateUserEmail(email); err != nil {
+		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "email", err.Error())
 		return
 	}
 	if !model.ValidUserRole(role) {
@@ -1650,28 +1722,70 @@ type statusLink struct {
 	Count int
 }
 
-// tripsPageURL builds a /admin/trips link preserving the current filter
-// values with page set to the given page number, for the prev/next
-// pagination links.
+// tripsPageURL builds a link from another admin page to Trips.
 func tripsPageURL(status, vehicleID, q string, page int) string {
-	v := url.Values{}
-	if status != "" {
-		v.Set("status", status)
+	return (tripListFilters{VehicleID: vehicleID, Query: q}).url(status, page)
+}
+
+type tripListFilters struct {
+	VehicleID string
+	RouteID   string
+	Query     string
+	From      string
+	Through   string
+}
+
+// url keeps the current filters when paging or changing status.
+func (f tripListFilters) url(status string, page int) string {
+	v := url.Values{"page": {strconv.Itoa(page)}}
+	for key, value := range map[string]string{
+		"status": status, "vehicle_id": f.VehicleID, "route_id": f.RouteID, "q": f.Query, "from": f.From, "through": f.Through,
+	} {
+		if value != "" {
+			v.Set(key, value)
+		}
 	}
-	if vehicleID != "" {
-		v.Set("vehicle_id", vehicleID)
-	}
-	if q != "" {
-		v.Set("q", q)
-	}
-	v.Set("page", strconv.Itoa(page))
 	return "/admin/trips?" + v.Encode()
 }
 
+func parseTripHistoryDate(raw string) (*time.Time, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	date, err := time.Parse(time.DateOnly, raw)
+	if err != nil || date.Year() < 1 || date.Format(time.DateOnly) != raw {
+		return nil, errors.New("expected a calendar date in YYYY-MM-DD format")
+	}
+	return &date, nil
+}
+
+// check reads the start dates, or says which field is wrong and why.
+func (f tripListFilters) check() (from, through *time.Time, field, problem string) {
+	if problem := searchProblem(f.Query); problem != "" {
+		return nil, nil, "q", problem
+	}
+	if err := model.ValidateTripField("route_id", f.RouteID); err != nil {
+		return nil, nil, "route_id", err.Error()
+	}
+	from, err := parseTripHistoryDate(f.From)
+	if err != nil {
+		return nil, nil, "from", "From: " + err.Error()
+	}
+	through, err = parseTripHistoryDate(f.Through)
+	if err != nil {
+		return nil, nil, "through", "Through: " + err.Error()
+	}
+	if from != nil && through != nil && through.Before(*from) {
+		return nil, nil, "through", "Through must be on or after From"
+	}
+	return from, through, "", ""
+}
+
 // tripsPage renders the trip history list: real trips from the store,
-// filtered by status/vehicle/free-text query, adminPageSize per page.
+// filtered by status, vehicle, route, text and start date, adminPageSize per page.
 // status must be ""/active/completed (else 400); an invalid or missing page
-// falls back to page 1, as on the other admin list pages.
+// falls back to page 1, as on the other admin list pages. Any other filter that
+// is refused is shown with its error, over an empty list.
 func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
@@ -1681,25 +1795,39 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "status must be active or completed", http.StatusBadRequest)
 		return
 	}
-	vehicleID := query.Get("vehicle_id")
-	q := query.Get("q")
-	if err := httpx.ValidateListQuery(q); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+	filters := tripListFilters{
+		VehicleID: query.Get("vehicle_id"),
+		RouteID:   strings.TrimSpace(query.Get("route_id")),
+		Query:     strings.TrimSpace(query.Get("q")),
+		From:      query.Get("from"),
+		Through:   query.Get("through"),
 	}
+	from, through, problemField, problem := filters.check()
 
 	page := adminPageNumber(query)
+	ix := ui.reports.Index()
+	loc := pageLocation(ix)
 
 	filter := model.TripFilter{
-		Status:    status,
-		VehicleID: vehicleID,
-		Q:         q,
-		Limit:     adminPageSize + 1,
-		Offset:    adminPageOffset(page),
+		Status:         status,
+		VehicleID:      filters.VehicleID,
+		RouteID:        filters.RouteID,
+		Q:              filters.Query,
+		Limit:          adminPageSize + 1,
+		Offset:         adminPageOffset(page),
+		StartedFrom:    from,
+		StartedThrough: through,
+	}
+	if from != nil || through != nil {
+		filter.StartDateLocation = loc
 	}
 
-	trips, err := ui.trips.ListTrips(ctx, filter)
-	if err != nil {
+	code := http.StatusOK
+	var trips []model.TripSummary
+	var err error
+	if problem != "" {
+		code = http.StatusBadRequest
+	} else if trips, err = ui.trips.ListTrips(ctx, filter); err != nil {
 		slog.Error("trips: list trips", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -1717,22 +1845,22 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	allVehicles, err := ui.vehicles.ListVehicles(ctx)
+	vehicles, err := ui.vehicles.ListVehicles(ctx)
 	if err != nil {
 		slog.Error("trips: list vehicles", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	activeVehicles := make([]store.VehicleResponse, 0, len(allVehicles))
-	for _, v := range allVehicles {
-		if v.Active {
-			activeVehicles = append(activeVehicles, v)
-		}
-	}
-	sort.Slice(activeVehicles, func(i, j int) bool { return activeVehicles[i].ID < activeVehicles[j].ID })
 
-	ix := ui.reports.Index()
-	loc := pageLocation(ix)
+	// A deactivated vehicle keeps its trips, so it can be picked too, after
+	// the active ones.
+	sort.Slice(vehicles, func(i, j int) bool {
+		if vehicles[i].Active != vehicles[j].Active {
+			return vehicles[i].Active
+		}
+		return vehicles[i].ID < vehicles[j].ID
+	})
+
 	now := time.Now()
 	// The list is worth more than its lateness lines: End trip is on it. When
 	// they cannot be read there are none, and the page is shown without them.
@@ -1770,29 +1898,34 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	// Each choice of status flips only the status, so a search in progress
 	// survives it, and starts over at page 1.
 	statuses := []statusLink{
-		{Label: "All", URL: tripsPageURL("", vehicleID, q, 1), Current: status == ""},
-		{Label: "Running", URL: tripsPageURL("active", vehicleID, q, 1), Current: status == "active", Count: running},
-		{Label: "Completed", URL: tripsPageURL("completed", vehicleID, q, 1), Current: status == "completed"},
+		{Label: "All", URL: filters.url("", 1), Current: status == ""},
+		{Label: "Running", URL: filters.url("active", 1), Current: status == "active", Count: running},
+		{Label: "Completed", URL: filters.url("completed", 1), Current: status == "completed"},
 	}
 
-	ui.renderAdmin(w, r, http.StatusOK, "trips.html", map[string]interface{}{
-		"Title":     "Trips",
-		"Page":      "trips",
-		"Headline":  tripsHeadline(running),
-		"Timezone":  loc.String(),
-		"Trips":     rows,
-		"Lateness":  lateness,
-		"Vehicles":  activeVehicles,
-		"Status":    status,
-		"Statuses":  statuses,
-		"VehicleID": vehicleID,
-		"Q":         q,
-		"Filtered":  status != "" || vehicleID != "" || q != "",
-		"Shown":     newPagerCount(len(rows), "trip", "trips"),
-		"PageNum":   page,
-		"HasMore":   hasMore,
-		"PrevURL":   tripsPageURL(status, vehicleID, q, page-1),
-		"NextURL":   tripsPageURL(status, vehicleID, q, page+1),
+	ui.renderAdmin(w, r, code, "trips.html", map[string]interface{}{
+		"Title":      "Trips",
+		"Page":       "trips",
+		"Headline":   tripsHeadline(running),
+		"Timezone":   loc.String(),
+		"Error":      problem,
+		"ErrorField": problemField,
+		"Trips":      rows,
+		"Lateness":   lateness,
+		"Vehicles":   vehicles,
+		"Status":     status,
+		"Statuses":   statuses,
+		"VehicleID":  filters.VehicleID,
+		"RouteID":    filters.RouteID,
+		"Q":          filters.Query,
+		"From":       filters.From,
+		"Through":    filters.Through,
+		"Filtered":   status != "" || filters != (tripListFilters{}),
+		"Shown":      newPagerCount(len(rows), "trip", "trips"),
+		"PageNum":    page,
+		"HasMore":    hasMore,
+		"PrevURL":    filters.url(status, page-1),
+		"NextURL":    filters.url(status, page+1),
 	})
 }
 
@@ -1812,7 +1945,7 @@ func (ui *AdminUI) tripEnd(w http.ResponseWriter, r *http.Request) {
 	trip, err := ui.tripEnder.EndTripByID(r.Context(), id)
 	switch {
 	case err == nil:
-		ui.tracker.Remove(trip.VehicleID)
+		ui.tracker.RemoveTrip(trip.VehicleID, trip.ID)
 		slog.Info("admin ended trip", "trip_id", trip.ID, "driver_id", trip.UserID, "vehicle_id", trip.VehicleID, "admin_sub", sub)
 		setFlash(w, "trip_ended")
 	case errors.Is(err, store.ErrTripNotActive):
@@ -1892,5 +2025,28 @@ func (ui *AdminUI) retryAllAlertWebhooks(w http.ResponseWriter, r *http.Request)
 		ui.alerts.WakeWebhook()
 	}
 	setFlash(w, "webhooks_retried")
+	http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
+}
+
+func (ui *AdminUI) testAlertWebhook(w http.ResponseWriter, r *http.Request) {
+	if ui.alerts == nil || ui.alerts.WebhookStatus() == nil {
+		http.NotFound(w, r)
+		return
+	}
+	result := ui.alerts.SendTestWebhook()
+	if ui.alertWebhooks != nil {
+		if err := ui.alertWebhooks.RecordAlertWebhookTest(r.Context(), result.Status, result.Plain); err != nil {
+			slog.Error("admin: record alert webhook test failed", "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+	}
+	if result.Plain == "" {
+		setFlash(w, fmt.Sprintf("webhook_test_sent:%d", result.Status))
+	} else if result.Status == 0 && result.Reason != "" {
+		setFlash(w, fmt.Sprintf("webhook_test_failed:0:%s", result.Reason))
+	} else {
+		setFlash(w, fmt.Sprintf("webhook_test_failed:%d", result.Status))
+	}
 	http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
 }

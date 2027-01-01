@@ -100,6 +100,7 @@ type TripTimestampCount struct {
 // TripLocationPageLister exposes bounded trip-history retrieval to the admin API.
 type TripLocationPageLister interface {
 	ListTripLocationPage(ctx context.Context, tripID int64, after *TripLocationCursor, limit int) (TripLocationPage, error)
+	ListTripLocationExport(ctx context.Context, tripID, from, to int64, limit int) ([]model.LocationPoint, error)
 	ListTripLocationTimestampCounts(ctx context.Context, tripID int64) ([]TripTimestampCount, error)
 	ListTripLocationUpdates(ctx context.Context, tripID, afterID int64, receivedAfter time.Time, limit int) (TripLocationPage, error)
 }
@@ -148,7 +149,14 @@ func (s *Store) StartTrip(ctx context.Context, userID int64, vehicleID, routeID,
 	}
 
 	// The assignment's foreign key guarantees the vehicle row exists.
-	active, err := qtx.GetVehicleActiveForShare(ctx, vehicleID)
+	// FOR NO KEY UPDATE serializes trip starts on the same vehicle before
+	// trips.id is allocated, without blocking SaveLocation's KEY SHARE. The
+	// one-active-trip unique index alone does not establish lifecycle order
+	// for UpdateAuthorized/MarkTripStarted: without pre-allocation locking, an
+	// earlier start could draw a lower sequence ID and pause while a higher-ID
+	// start commits and ends before the lower-ID insert resumes, letting both
+	// succeed with inverted IDs.
+	active, err := qtx.GetVehicleActiveForNoKeyUpdate(ctx, vehicleID)
 	if err != nil {
 		return nil, fmt.Errorf("check vehicle active: %w", err)
 	}
@@ -309,12 +317,37 @@ func (s *Store) ListTrips(ctx context.Context, f model.TripFilter) ([]model.Trip
 	if f.VehicleID != "" {
 		conds = append(conds, "t.vehicle_id = "+arg(f.VehicleID))
 	}
+	if f.RouteID != "" {
+		conds = append(conds, "t.route_id = "+arg(f.RouteID))
+	}
 	if f.UserID != 0 {
 		conds = append(conds, "t.user_id = "+arg(f.UserID))
 	}
 	if f.Q != "" {
 		p := arg(likeSubstringPattern(f.Q))
 		conds = append(conds, fmt.Sprintf("(u.name ILIKE %s OR t.route_id ILIKE %s OR t.gtfs_trip_id ILIKE %s)", p, p, p))
+	}
+	if f.StartedFrom != nil || f.StartedThrough != nil {
+		loc := f.StartDateLocation
+		if loc == nil {
+			loc = time.UTC
+		}
+		day := "(t.start_time AT TIME ZONE " + arg(loc.String()) + ")::date"
+		// The coarse UTC bounds let the start-time index narrow the scan.
+		// Comparing local calendar dates handles skipped or repeated clock
+		// times, including zones that change offset at midnight.
+		if f.StartedFrom != nil {
+			conds = append(conds,
+				"t.start_time >= "+arg(f.StartedFrom.AddDate(0, 0, -1)),
+				day+" >= "+arg(pgtype.Date{Time: *f.StartedFrom, Valid: true}),
+			)
+		}
+		if f.StartedThrough != nil {
+			conds = append(conds,
+				"t.start_time < "+arg(f.StartedThrough.AddDate(0, 0, 2)),
+				day+" <= "+arg(pgtype.Date{Time: *f.StartedThrough, Valid: true}),
+			)
+		}
 	}
 	if len(conds) > 0 {
 		query += " WHERE " + strings.Join(conds, " AND ")
@@ -327,7 +360,13 @@ func (s *Store) ListTrips(ctx context.Context, f model.TripFilter) ([]model.Trip
 	}
 	defer rows.Close()
 
-	var trips []model.TripSummary
+	return scanTripSummaries(rows)
+}
+
+// scanTripSummaries reads trips from ListTrips and ListTripsStartedBetween,
+// returning a non-nil slice.
+func scanTripSummaries(rows pgx.Rows) ([]model.TripSummary, error) {
+	trips := make([]model.TripSummary, 0)
 	for rows.Next() {
 		var tr model.TripSummary
 		var endTime pgtype.Timestamptz
@@ -447,6 +486,26 @@ func (s *Store) ListTripLocationPage(ctx context.Context, tripID int64, after *T
 		}
 	}
 	return page, nil
+}
+
+// ListTripLocationExport returns up to limit points from a trip's eligible
+// trail inside the given timestamp window, newest first.
+func (s *Store) ListTripLocationExport(ctx context.Context, tripID, from, to int64, limit int) ([]model.LocationPoint, error) {
+	rows, err := s.queries.ListTripLocationExport(ctx, db.ListTripLocationExportParams{
+		TripID: tripID, FromTimestamp: from, ToTimestamp: to, PageLimit: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list trip location export: %w", err)
+	}
+	points := make([]model.LocationPoint, 0, len(rows))
+	for _, row := range rows {
+		points = append(points, model.LocationPoint{
+			Latitude: row.Latitude, Longitude: row.Longitude, Timestamp: row.Timestamp,
+			TripID: row.TripID, ReceivedAt: row.ReceivedAt.Time,
+			Bearing: nullableFloat(row.Bearing), Speed: nullableFloat(row.Speed), Accuracy: nullableFloat(row.Accuracy),
+		})
+	}
+	return points, nil
 }
 
 // ListTripLocationTimestampCounts returns the chronological per-second report

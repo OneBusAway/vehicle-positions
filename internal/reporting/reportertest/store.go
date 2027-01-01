@@ -17,20 +17,22 @@ import (
 
 // Store serves the trips and trails a report reads from memory, counting how
 // often each is read, and keeps the days saved to it. The Analytics page
-// reads several days at once, so the store changes its counts and its days
-// under Mu, and a test that reads them while a report may still be worked out
-// or saved holds Mu too.
+// reads several days at once, so tests that change error injections, counts, or
+// days while a report may still be worked out or saved use SetErr/SetTrailErr
+// or hold Mu (which protects Reads, TrailReads, TrailIDs, Days, Saves,
+// DayReads, SaveCtxErr, err, trailErr, Names, NamesErr, OnRead, and
+// ReadFails).
 type Store struct {
 	Trips  []model.TripSummary
 	Trails map[int64][]model.LocationPoint
-	Err    error
+	err    error
 
 	Mu    sync.Mutex
 	Reads int
 	// OnRead runs once, in the middle of the next read of the trips.
 	OnRead func()
 
-	TrailErr   error
+	trailErr   error
 	TrailReads int
 	// TrailIDs are the trips whose trails were asked for, in every read.
 	TrailIDs []int64
@@ -58,13 +60,44 @@ type Store struct {
 	NamesErr error
 }
 
+// SetErr sets the error returned by ListTripsStartedBetween under Mu.
+func (f *Store) SetErr(err error) {
+	f.Mu.Lock()
+	f.err = err
+	f.Mu.Unlock()
+}
+
+// Err returns the error currently configured for ListTripsStartedBetween.
+func (f *Store) Err() error {
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	return f.err
+}
+
+// SetTrailErr sets the error returned by ListTrails under Mu.
+func (f *Store) SetTrailErr(err error) {
+	f.Mu.Lock()
+	f.trailErr = err
+	f.Mu.Unlock()
+}
+
+// TrailErr returns the error currently configured for ListTrails.
+func (f *Store) TrailErr() error {
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	return f.trailErr
+}
+
 // ListUserNames returns the name of each of userIDs in Names, or with no
 // Names the name its trips carry.
 func (f *Store) ListUserNames(_ context.Context, userIDs []int64) (map[int64]string, error) {
-	if f.NamesErr != nil {
-		return nil, f.NamesErr
-	}
+	f.Mu.Lock()
+	namesErr := f.NamesErr
 	known := f.Names
+	f.Mu.Unlock()
+	if namesErr != nil {
+		return nil, namesErr
+	}
 	if known == nil {
 		known = make(map[int64]string)
 		for _, tr := range f.Trips {
@@ -139,16 +172,16 @@ func (f *Store) ListTripsStartedBetween(_ context.Context, from, to time.Time) (
 	during := f.OnRead
 	f.OnRead = nil
 	readErr := f.ReadFails[from]
-	f.Mu.Unlock()
-	if readErr != nil {
-		return nil, readErr
+	if readErr == nil {
+		readErr = f.err
 	}
+	f.Mu.Unlock()
 	// Outside the lock: it reads again itself.
 	if during != nil {
 		during()
 	}
-	if f.Err != nil {
-		return nil, f.Err
+	if readErr != nil {
+		return nil, readErr
 	}
 	out := make([]model.TripSummary, 0)
 	for _, tr := range f.Trips {
@@ -164,9 +197,10 @@ func (f *Store) ListTrails(_ context.Context, tripIDs []int64) (map[int64][]mode
 	f.Mu.Lock()
 	f.TrailReads++
 	f.TrailIDs = append(f.TrailIDs, tripIDs...)
+	trailErr := f.trailErr
 	f.Mu.Unlock()
-	if f.TrailErr != nil {
-		return nil, f.TrailErr
+	if trailErr != nil {
+		return nil, trailErr
 	}
 	trails := make(map[int64][]model.LocationPoint, len(tripIDs))
 	for _, id := range tripIDs {

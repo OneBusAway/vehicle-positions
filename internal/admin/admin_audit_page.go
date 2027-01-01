@@ -40,7 +40,8 @@ var auditActions = map[string]map[string]string{
 	},
 	audit.AuditAlertWebhook: {
 		audit.AuditRetry:    "Retried alert webhook",
-		audit.AuditRetryAll: "Retried all failed alert webhooks",
+		audit.AuditRetryAll: "Retried",
+		audit.AuditTest:     "Sent",
 	},
 	audit.AuditAPIKey: {
 		audit.AuditCreate:     "Created API key",
@@ -76,9 +77,12 @@ var auditFieldLabels = []struct{ field, label string }{
 	{"starts_at", "From"},
 	{"ends_at", "Until"},
 	{"description", "Description"},
+	{"language", "Main language"},
+	{"translations", "Translations"},
 	{"cause", "Cause"},
 	{"url", "Link"},
 	{"ended_at", "Ended"},
+	{"error", "Error"},
 }
 
 // auditDetail is one field of a row: what it was and what it became. From
@@ -114,8 +118,7 @@ type auditRow struct {
 	name string
 }
 
-// auditPageURL is an /admin/audit link for the filter f's kind of object,
-// object and actor, at page.
+// auditPageURL is an /admin/audit link with the requested filters and page.
 func auditPageURL(f audit.AuditFilter, page int) string {
 	v := url.Values{}
 	if f.ObjectType != "" {
@@ -126,6 +129,12 @@ func auditPageURL(f audit.AuditFilter, page int) string {
 	}
 	if f.ActorID != nil {
 		v.Set("actor", strconv.FormatInt(*f.ActorID, 10))
+	}
+	if f.FromDate != nil {
+		v.Set("from", f.FromDate.Format(time.DateOnly))
+	}
+	if f.ThroughDate != nil {
+		v.Set("through", f.ThroughDate.Format(time.DateOnly))
 	}
 	if page > 1 {
 		v.Set("page", strconv.Itoa(page))
@@ -156,6 +165,12 @@ func newAuditRow(e audit.AuditEntry, loc *time.Location, now time.Time) auditRow
 		// A row with no name of its own, such as a new password's, names an
 		// account by what it is called now.
 		name: cmp.Or(auditObjectName(e.ObjectType, named), e.AccountName),
+	}
+	switch e.Action {
+	case audit.AuditRetryAll:
+		row.name = "all failed alert webhooks"
+	case audit.AuditTest:
+		row.name = "test alert webhook"
 	}
 	switch {
 	case row.name != "":
@@ -298,19 +313,27 @@ func auditHeadline(f audit.AuditFilter, rows []auditRow) string {
 
 // auditPage renders one page of the audit log, newest first, of every kind of
 // object or of the one ?type= names, narrowed to one object by ?id= or to what
-// one account did by ?actor=.
+// one account did by ?actor=. The from and through dates use the page's clock.
+// A filter that is refused is shown as it was typed, with its error, over an
+// empty list.
 func (ui *AdminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
+	from, through := query.Get("from"), query.Get("through")
 	filter, problem := audit.ParseAuditFilter(query)
-	if problem != "" {
-		http.Error(w, problem, http.StatusBadRequest)
-		return
-	}
 	page := adminPageNumber(query)
+	loc := pageLocation(ui.reports.Index())
+	hasDateFilter := filter.FromDate != nil || filter.ThroughDate != nil
+	if hasDateFilter {
+		filter.Timezone = loc.String()
+	}
 
 	filter.Limit, filter.Offset = adminPageSize+1, adminPageOffset(page)
-	entries, err := ui.auditLog.ListAuditEntries(r.Context(), filter)
-	if err != nil {
+	status := http.StatusOK
+	var entries []audit.AuditEntry
+	var err error
+	if problem != "" {
+		status = http.StatusBadRequest
+	} else if entries, err = ui.auditLog.ListAuditEntries(r.Context(), filter); err != nil {
 		slog.Error("audit: list audit entries", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -320,7 +343,6 @@ func (ui *AdminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 		entries = entries[:adminPageSize]
 	}
 
-	loc := pageLocation(ui.reports.Index())
 	now := time.Now()
 	// A viewer sees who each row is by but not the address they were at,
 	// which says where an admin was. It is left out of the page, not just
@@ -335,30 +357,43 @@ func (ui *AdminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 
-	// A chip shows every row about its kind of object, so it drops the
-	// object and actor filters.
+	// A chip changes which object types are shown and keeps the date window.
+	chipFilter := audit.AuditFilter{FromDate: filter.FromDate, ThroughDate: filter.ThroughDate}
 	chips := make([]statusLink, 0, len(audit.AuditObjectTypes)+1)
-	chips = append(chips, statusLink{Label: "All", URL: auditPageURL(audit.AuditFilter{}, 1), Current: filter.ObjectType == "" && filter.ActorID == nil})
+	chips = append(chips, statusLink{Label: "All", URL: auditPageURL(chipFilter, 1), Current: filter.ObjectType == "" && filter.ActorID == nil})
 	for _, t := range audit.AuditObjectTypes {
+		chipFilter.ObjectType = t.Kind
 		chips = append(chips, statusLink{
 			Label:   t.Label,
-			URL:     auditPageURL(audit.AuditFilter{ObjectType: t.Kind}, 1),
+			URL:     auditPageURL(chipFilter, 1),
 			Current: filter.ObjectType == t.Kind && filter.ObjectID == "" && filter.ActorID == nil,
 		})
 	}
+	clearDatesURL := ""
+	if hasDateFilter {
+		clearDates := filter
+		clearDates.FromDate, clearDates.ThroughDate = nil, nil
+		clearDatesURL = auditPageURL(clearDates, 1)
+	}
 
-	ui.renderAdmin(w, r, http.StatusOK, "audit.html", map[string]interface{}{
-		"Title":    "Audit log",
-		"Page":     "audit",
-		"Headline": auditHeadline(filter, rows),
-		"Rows":     rows,
-		"Chips":    chips,
-		"Filtered": filter.ObjectType != "" || filter.ActorID != nil,
-		"Timezone": loc.String(),
-		"Shown":    newPagerCount(len(rows), "entry", "entries"),
-		"PageNum":  page,
-		"HasMore":  hasMore,
-		"PrevURL":  auditPageURL(filter, page-1),
-		"NextURL":  auditPageURL(filter, page+1),
+	ui.renderAdmin(w, r, status, "audit.html", map[string]interface{}{
+		"Title":         "Audit log",
+		"Page":          "audit",
+		"Headline":      auditHeadline(filter, rows),
+		"Error":         problem,
+		"DatesWrong":    problem != "" && (from != "" || through != ""),
+		"Rows":          rows,
+		"Chips":         chips,
+		"Filter":        filter,
+		"From":          from,
+		"Through":       through,
+		"Filtered":      filter.ObjectType != "" || filter.ActorID != nil || hasDateFilter,
+		"ClearDatesURL": clearDatesURL,
+		"Timezone":      loc.String(),
+		"Shown":         newPagerCount(len(rows), "entry", "entries"),
+		"PageNum":       page,
+		"HasMore":       hasMore,
+		"PrevURL":       auditPageURL(filter, page-1),
+		"NextURL":       auditPageURL(filter, page+1),
 	})
 }
