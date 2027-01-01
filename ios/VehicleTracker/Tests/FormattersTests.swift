@@ -15,6 +15,30 @@ import Testing
         #expect(Formatters.clock(TripFixtures.at(8, 5), timezone: "America/Los_Angeles").hasPrefix("8:05"))
     }
 
+    /// In the hour that repeats when the clocks go back, the two 1:30s get
+    /// their offset so the driver can tell them apart; a time that happens
+    /// once keeps the clock time it had.
+    @Test func clockDistinguishesTheTwoOccurrencesOfARepeatedHour() throws {
+        let parser = ISO8601DateFormatter()
+        let first = try #require(parser.date(from: "2026-11-01T08:30:00Z"))
+        let second = try #require(parser.date(from: "2026-11-01T09:30:00Z"))
+        let after = try #require(parser.date(from: "2026-11-01T10:30:00Z"))
+        let locale = Locale(identifier: "en_US")
+        let zone = "America/Los_Angeles"
+
+        let firstTime = Formatters.clock(first, timezone: zone, locale: locale)
+        let secondTime = Formatters.clock(second, timezone: zone, locale: locale)
+        let afterTime = Formatters.clock(after, timezone: zone, locale: locale)
+
+        #expect(firstTime.hasPrefix("1:30"))
+        #expect(firstTime.hasSuffix("GMT-07:00"))
+        #expect(secondTime.hasPrefix("1:30"))
+        #expect(secondTime.hasSuffix("GMT-08:00"))
+        #expect(firstTime != secondTime)
+        #expect(afterTime.hasPrefix("2:30"))
+        #expect(!afterTime.contains("GMT"))
+    }
+
     /// Kiritimati is UTC+14, so a day formatted in the device's zone would
     /// read as the day before on any machine west of it, CI's UTC included.
     @Test func serviceDayIsFormattedInTheAgencysZone() {
