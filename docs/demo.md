@@ -123,7 +123,7 @@ the server accepts. Each vehicle takes a route in turn and then:
 - when the schedule has nothing running, drives the next trip to leave from its
   first stop straight away, at the timetable's pace. The test feed
   `internal/rider/testdata/fixture.zip` is like this at most hours: its trips are at
-  08:00 and 25:00. A route with no service today is searched up to six days
+  08:00 and 25:00. A route with no service today is searched up to seven days
   ahead for a trip;
 - takes a different trip from the other vehicles where it can. A route with
   fewer trips than vehicles has them share one, and they report the same

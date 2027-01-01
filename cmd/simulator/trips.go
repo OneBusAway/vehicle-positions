@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,8 +23,9 @@ const (
 
 	// scheduleLookahead is how many days past today a route is searched for
 	// trips, so a route with no service today (a weekday-only feed on a
-	// Sunday) still gives its vehicle a shape to drive.
-	scheduleLookahead = 6
+	// Sunday) still gives its vehicle a shape to drive. A week, because until
+	// 03:00 today is still the day before, which can be a weekly service's own.
+	scheduleLookahead = 7
 
 	// maxLayover is the longest a vehicle waits at a terminal for a trip that
 	// leaves from it. Past that it takes a trip already on the road instead of
@@ -46,6 +48,9 @@ type scheduledTrip struct {
 	EndsAt    time.Time `json:"ends_at"`
 	FirstStop string    `json:"first_stop"`
 	LastStop  string    `json:"last_stop"`
+	// ServiceDate is the day the times are on, which near midnight is not
+	// always the list's.
+	ServiceDate string `json:"service_date"`
 }
 
 // routeTrips is a route's trips on one service date, ordered by departure.
@@ -299,13 +304,15 @@ func (v *vehicle) nextRun(ctx context.Context, from string) (*run, error) {
 	}
 	trip, shift := v.claims.claim(schedule.Trips, time.Now(), from)
 
+	// A server from before its runs carried a date gives only the list's.
+	date := cmp.Or(trip.ServiceDate, schedule.ServiceDate)
 	var detail tripDetail
-	err = getJSON(ctx, v.client, v.baseURL+"/api/v1/gtfs/trips/"+url.PathEscape(trip.ID)+"?date="+schedule.ServiceDate, &detail)
+	err = getJSON(ctx, v.client, v.baseURL+"/api/v1/gtfs/trips/"+url.PathEscape(trip.ID)+"?date="+date, &detail)
 	if err != nil {
 		v.claims.release(trip.ID)
 		return nil, err
 	}
-	r, err := newRun(trip, schedule.ServiceDate, shift, detail)
+	r, err := newRun(trip, date, shift, detail)
 	if err != nil {
 		v.claims.release(trip.ID)
 		return nil, err

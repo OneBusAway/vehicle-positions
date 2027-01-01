@@ -260,11 +260,11 @@ func TestFetchRouteTripsLooksAheadForService(t *testing.T) {
 	assert.Equal(t, "20261115", got.ServiceDate)
 	assert.Equal(t, []string{""}, dates)
 
-	// No service in the week: today and the six days after it were tried.
-	dates, serviceFrom = nil, "20261122"
+	// No service in the week: today and the seven days after it were tried.
+	dates, serviceFrom = nil, "20261123"
 	_, err = fetchRouteTrips(t.Context(), srv.Client(), srv.URL, "R 1")
 	assert.ErrorContains(t, err, "route R 1 has no trips from 20261115")
-	assert.Equal(t, []string{"", "20261116", "20261117", "20261118", "20261119", "20261120", "20261121"}, dates)
+	assert.Equal(t, []string{"", "20261116", "20261117", "20261118", "20261119", "20261120", "20261121", "20261122"}, dates)
 
 	_, err = fetchRouteTrips(t.Context(), srv.Client(), srv.URL, "R2")
 	assert.ErrorContains(t, err, "returned 404")
@@ -324,8 +324,13 @@ func newFakeServer(t *testing.T, trips []scheduledTrip, details map[string]tripD
 		case r.URL.Path == "/api/v1/gtfs/routes/R1/trips":
 			json.NewEncoder(w).Encode(routeTrips{ServiceDate: "20261113", Trips: f.trips})
 		case strings.HasPrefix(r.URL.Path, "/api/v1/gtfs/trips/"):
-			assert.Equal(t, "20261113", r.URL.Query().Get("date"), "the trip is asked for on the date it was listed under")
-			json.NewEncoder(w).Encode(f.details[strings.TrimPrefix(r.URL.Path, "/api/v1/gtfs/trips/")])
+			id := strings.TrimPrefix(r.URL.Path, "/api/v1/gtfs/trips/")
+			listed := "20261113"
+			if i := slices.IndexFunc(f.trips, func(trip scheduledTrip) bool { return trip.ID == id && trip.ServiceDate != "" }); i >= 0 {
+				listed = f.trips[i].ServiceDate
+			}
+			assert.Equal(t, listed, r.URL.Query().Get("date"), "the trip is asked for on the date it was listed under")
+			json.NewEncoder(w).Encode(f.details[id])
 		case r.URL.Path == "/api/v1/trips/start":
 			var body map[string]string
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
@@ -451,14 +456,14 @@ func TestOfflineUploadChecksStoredCountAfterShutdown(t *testing.T) {
 }
 
 // TestVehicleDrivesOneTripAfterAnother runs a vehicle through a trip that is
-// already under way and on to the trip back, against a server that records what
-// a driver app would send.
+// already under way and on to the trip back, the first of the next service day,
+// against a server that records what a driver app would send.
 func TestVehicleDrivesOneTripAfterAnother(t *testing.T) {
 	// "out" left a second ago and arrives 600 ms from now; "back" leaves the
 	// terminal 300 ms after that.
 	start := time.Now()
 	out := scheduledTrip{ID: "out", StartsAt: start.Add(-time.Second), EndsAt: start.Add(600 * time.Millisecond), FirstStop: "Centre", LastStop: "Terminal"}
-	back := scheduledTrip{ID: "back", StartsAt: start.Add(900 * time.Millisecond), EndsAt: start.Add(1500 * time.Millisecond), FirstStop: "Terminal", LastStop: "Centre"}
+	back := scheduledTrip{ID: "back", StartsAt: start.Add(900 * time.Millisecond), EndsAt: start.Add(1500 * time.Millisecond), FirstStop: "Terminal", LastStop: "Centre", ServiceDate: "20261114"}
 	line := func(trip scheduledTrip, from, to float64) tripDetail {
 		var d tripDetail
 		d.Shape.Points = [][2]float64{{from, 36.8}, {to, 36.8}}
@@ -520,6 +525,7 @@ func TestVehicleDrivesOneTripAfterAnother(t *testing.T) {
 	assert.InDelta(t, terminalLat, first.Latitude, 1e-9)
 	assert.Zero(t, first.Speed)
 	assert.InDelta(t, 180, first.Bearing, 1e-6, "facing back south")
+	assert.Equal(t, "20261114", first.StartDate, "the trip's own day, not the list's")
 }
 
 // TestVehicleStopsWhenTheServerRefusesTheTrip: an answer that says no is not
