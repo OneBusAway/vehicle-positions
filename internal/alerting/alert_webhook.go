@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -62,9 +63,9 @@ type AlertWebhookTiming struct {
 	// first claim's inline burst fails, clamped to the last entry beyond the
 	// slice. Empty slices use the default schedule.
 	RetrySchedule []time.Duration
-	// MaxAttempts caps the total delivery attempts across all durable claims
-	// before an outbox row is marked failed. Non-positive values use the
-	// default cap.
+	// MaxAttempts caps the counted delivery attempts across all durable claims
+	// before an outbox row is marked failed; see uncounted for the others.
+	// Non-positive values use the default cap.
 	MaxAttempts int
 	// MaxRetryAfter caps a receiver-requested Retry-After delay. Non-positive
 	// values use the 24-hour default.
@@ -89,7 +90,7 @@ type AlertWebhookTiming struct {
 // that burst, it is scheduled back in the outbox for single-attempt rounds
 // after 30s, 1m, 2m, 5m, 15m and 30m up to 10 total attempts: 27s for the
 // first burst, 53m30s of waits and 30s of timeouts across the six follow-up
-// attempts, or 54m27s in the worst case without a longer Retry-After.
+// attempts, or 54m27s in the worst case without a Retry-After.
 // A pilot fleet does not raise or clear 100 alerts between two checks, so the
 // queue fills only when the receiver has been down a while, and then the
 // newest posts are the ones worth keeping.
@@ -366,6 +367,24 @@ type webhookDeliveryResult struct {
 	attemptKey     string
 	metadataBudget *webhookMetadataBudget
 	nonRetryable   bool
+	// retryAfter is how long the receiver asked to be left alone.
+	retryAfter time.Duration
+}
+
+// uncounted takes back the attempt of a post the receiver put off with a
+// Retry-After. A rate limit puts most posts of a burst off many times, and they
+// would all run out of attempts if those counted. The random extra wait keeps
+// the posts of a burst from coming back together, and as it grows with the
+// post's age, a receiver that keeps asking for a second is not asked every
+// second. The attempts of a post an hour old count, so it is given up in the
+// end. One attempt always stays on record, because none would mean a new post.
+func (r webhookDeliveryResult) uncounted(age time.Duration) webhookDeliveryResult {
+	if r.retryAfter <= 0 || age >= time.Hour {
+		return r
+	}
+	r.attempts = max(r.attempts-1, 1)
+	r.retryAt = time.Now().Add(r.retryAfter + rand.N(max(age/5, 1)))
+	return r
 }
 
 // alertWebhook posts each alert to ALERT_WEBHOOK_URL once when it is raised and
@@ -1128,6 +1147,9 @@ func (h *alertWebhook) sendQueued() {
 			}
 
 			result := h.deliverWithOutbox(ev.payload, ev.attempts, ev.outboxID != 0, ev.outboxID)
+			if ev.outboxID != 0 {
+				result = result.uncounted(time.Since(ev.createdAt))
+			}
 			if h.ctx.Err() != nil {
 				if result.err == nil || (!result.retryAt.IsZero() && result.err != nil) {
 					h.settle(ev, result)
@@ -1547,6 +1569,7 @@ func (h *alertWebhook) deliverWithOutbox(p alertWebhookPayload, previousAttempts
 				retryAt:        time.Now().Add(delay),
 				attemptKey:     recordedKey,
 				metadataBudget: budget,
+				retryAfter:     postRes.retryAfter,
 			}
 		}
 		if attempts == roundLimit {
@@ -1558,6 +1581,7 @@ func (h *alertWebhook) deliverWithOutbox(p alertWebhookPayload, previousAttempts
 					retryAt:        time.Now().Add(delay),
 					attemptKey:     recordedKey,
 					metadataBudget: budget,
+					retryAfter:     postRes.retryAfter,
 				}
 			}
 			return webhookDeliveryResult{
@@ -1565,6 +1589,7 @@ func (h *alertWebhook) deliverWithOutbox(p alertWebhookPayload, previousAttempts
 				err:            postRes.err,
 				attemptKey:     recordedKey,
 				metadataBudget: budget,
+				retryAfter:     postRes.retryAfter,
 			}
 		}
 		select {
