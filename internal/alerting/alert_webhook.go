@@ -1475,8 +1475,10 @@ func (b *webhookMetadataBudget) run(parentCtx context.Context, fn func(context.C
 	if b == nil || b.remaining <= 0 {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(parentCtx, b.remaining)
+	// Read before the context's time starts to run, so that when fn uses up all
+	// of it, nothing of the budget is left.
 	start := time.Now()
+	ctx, cancel := context.WithTimeout(parentCtx, b.remaining)
 	fn(ctx)
 	cancel()
 	b.remaining -= time.Since(start)
