@@ -1231,14 +1231,18 @@ func TestStore_StartTrip_TwoStartsAndAnUnassignDoNotDeadlock(t *testing.T) {
 	holder, release := holdVehicle(t, store, "bus-trip-1")
 
 	started := make(chan error, 2)
-	for range 2 {
-		go func() {
-			_, err := store.StartTrip(ctx, userID, "bus-trip-1", "R1", "T1")
-			started <- err
-		}()
+	start := func() {
+		_, err := store.StartTrip(ctx, userID, "bus-trip-1", "R1", "T1")
+		started <- err
 	}
 	// With FOR NO KEY UPDATE on vehicles, the first start waits directly on the
 	// holder (depth 1) and the second start queues behind the first (depth 2).
+	// The second begins once the first waits: the unassign waits on whichever
+	// locked the assignment first, which has to be the one at depth 1.
+	go start()
+	require.Eventually(t, func() bool { return blockedBehind(store, holder, 1) == 1 },
+		5*time.Second, 10*time.Millisecond, "the first start never got past its assignment check")
+	go start()
 	require.Eventually(t, func() bool {
 		return blockedBehind(store, holder, 1) == 1 && blockedBehind(store, holder, 2) == 1
 	}, 5*time.Second, 10*time.Millisecond, "the starts never both got past their assignment checks")
