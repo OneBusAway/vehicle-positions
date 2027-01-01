@@ -192,7 +192,10 @@ class RunsViewModel @Inject constructor(
         load()
     }
 
-    fun retry() = load()
+    fun retry() {
+        // The old button may still be on screen until the loading state is drawn.
+        if (loadResult.value != null) load()
+    }
 
     /**
      * Runs go by while the driver looks at the board, so while this step is on screen its boards are built again at

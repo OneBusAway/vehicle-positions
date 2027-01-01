@@ -103,7 +103,10 @@ class VehicleViewModel @Inject constructor(
         load()
     }
 
-    fun retry() = load()
+    fun retry() {
+        // The old button may still be on screen until the loading state is drawn.
+        if (loadResult.value != null) load()
+    }
 
     fun onQueryChange(value: String) {
         searchQuery.value = value

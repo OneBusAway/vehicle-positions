@@ -49,9 +49,12 @@ import org.onebusaway.vehicletracker.data.*
 import org.onebusaway.vehicletracker.data.api.ApiFactory
 import org.onebusaway.vehicletracker.data.api.LocationReportDto
 import org.onebusaway.vehicletracker.data.api.RouteDto
+import org.onebusaway.vehicletracker.data.api.RouteTripsDto
 import org.onebusaway.vehicletracker.data.api.RoutesResponse
 import org.onebusaway.vehicletracker.data.api.TrackerApi
 import org.onebusaway.vehicletracker.data.api.TrackerApiProvider
+import org.onebusaway.vehicletracker.data.api.TripSummaryDto
+import org.onebusaway.vehicletracker.data.api.VehicleDto
 import org.onebusaway.vehicletracker.data.map.MapFileState
 import org.onebusaway.vehicletracker.engine.AdherenceEvaluator
 import org.onebusaway.vehicletracker.engine.TripFixtures
@@ -1552,6 +1555,95 @@ class ViewModelsTest {
         loads.getOrNull(2)?.completeExceptionally(IOException("the second request failed"))
         dispatcher.scheduler.runCurrent()
         assertEquals(listOf("R5"), loadedRoutes(vm).visible.map { it.id })
+        assertEquals("one initial load and one retry", 2, loads.size)
+    }
+
+    @Test fun `rapid vehicle retries cannot replace a successful reload with a later failure`() = runTest(dispatcher) {
+        val loads = mutableListOf<CompletableDeferred<List<VehicleDto>>>()
+        val unused = ApiFactory { "jwt" }.create("https://example.org/")
+        val api = object : TrackerApi by unused {
+            override suspend fun myVehicles(): List<VehicleDto> {
+                val response = CompletableDeferred<List<VehicleDto>>()
+                loads.add(response)
+                return response.await()
+            }
+        }
+        val vm = VehicleViewModel(
+            VehicleRepository(TrackerApiProvider { api }, FakeSessionStore()),
+            FakeVehiclePrefsStore(),
+            authOver(FakeSessionStore()),
+        )
+        dispatcher.scheduler.runCurrent()
+        loads.single().completeExceptionally(IOException("the connection went away"))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(VehiclesUiState.Error, vm.uiState.value)
+
+        vm.retry()
+        vm.retry()
+        dispatcher.scheduler.runCurrent()
+        loads[1].complete(listOf(VehicleDto("bus-1", "Downtown Express")))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf("bus-1"), visibleIds(vm))
+
+        loads.getOrNull(2)?.completeExceptionally(IOException("the second request failed"))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf("bus-1"), visibleIds(vm))
+        assertEquals("one initial load and one retry", 2, loads.size)
+    }
+
+    @Test fun `rapid run retries cannot replace a successful reload with a later failure`() = runTest(dispatcher) {
+        val loads = mutableListOf<CompletableDeferred<RouteTripsDto>>()
+        val unused = ApiFactory { "jwt" }.create("https://example.org/")
+        val api = object : TrackerApi by unused {
+            override suspend fun routeTrips(routeId: String, date: String?): RouteTripsDto {
+                val response = CompletableDeferred<RouteTripsDto>()
+                loads.add(response)
+                return response.await()
+            }
+        }
+        val provider = TrackerApiProvider { api }
+        val clock = { OffsetDateTime.parse("2026-09-22T08:05:00-07:00").toEpochSecond() }
+        val vm = RunsViewModel(
+            SavedStateHandle(mapOf("vehicleId" to "bus-1", "routeId" to "R1")),
+            CatalogRepository(provider),
+            TripRepository(provider, FakeTripStateStore(), FakeVehiclePrefsStore(), FakeSessionStore(), clock = clock),
+            FakeTripGeometryStore(),
+            FakeServiceController(),
+            authOver(FakeSessionStore()),
+            clock,
+        )
+        dispatcher.scheduler.runCurrent()
+        loads.single().completeExceptionally(IOException("the connection went away"))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(RunsUiState.Error, vm.uiState.value)
+
+        vm.retry()
+        vm.retry()
+        dispatcher.scheduler.runCurrent()
+        loads[1].complete(
+            RouteTripsDto(
+                routeId = "R1",
+                serviceDate = "20260922",
+                timezone = "America/Los_Angeles",
+                trips = listOf(
+                    TripSummaryDto(
+                        id = "T1",
+                        headsign = "North",
+                        directionId = 0,
+                        startsAt = "2026-09-22T08:00:00-07:00",
+                        endsAt = "2026-09-22T08:10:00-07:00",
+                        firstStop = "Stop ST1",
+                        lastStop = "Stop ST3",
+                    ),
+                ),
+            ),
+        )
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf("T1"), loadedRuns(vm).page.runs.map { it.id })
+
+        loads.getOrNull(2)?.completeExceptionally(IOException("the second request failed"))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf("T1"), loadedRuns(vm).page.runs.map { it.id })
         assertEquals("one initial load and one retry", 2, loads.size)
     }
 
