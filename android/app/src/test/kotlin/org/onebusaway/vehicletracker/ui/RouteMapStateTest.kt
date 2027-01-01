@@ -37,6 +37,13 @@ class RouteMapStateTest {
         assertEquals("ST2 is next", 1, state.nextStopIndex)
     }
 
+    @Test fun `once the last stop is reached, no stop is marked as next`() {
+        val adherence = judge(t1, fix(47.6088, -122.3300, at(8, 10)))
+
+        assertEquals("ST3 is next", 2, routeMapState(t1, t1Shape, adherence, FollowHeading()).nextStopIndex)
+        assertEquals(-1, routeMapState(t1, t1Shape, adherence, FollowHeading(), reachedLastStop = true).nextStopIndex)
+    }
+
     @Test fun `off the route the snapped point is where the shape was matched`() {
         // About 225 m east of the shape, level with ST2: well past the 60 m threshold.
         val adherence = judge(t1, fix(47.6045, -122.3270, at(8, 5)))

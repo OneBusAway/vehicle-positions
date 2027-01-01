@@ -1129,7 +1129,8 @@ sed -i.bak -e "s/^T4,10:00:00,10:00:00,/T4,$N1,$N1,/" \
 
    **Expected outcome:** nothing until the last fix. Then **You've reached the
    last stop** comes up under the status card with **Keep going** and **End
-   trip**, with no sound. The map does not move.
+   trip**, with no sound. The status card names ST3 without **Next**. The map does
+   not move.
 
 3. Turn the phone on its side and back, then tap **Keep going**. Go Home, and
    open the app from its notification.

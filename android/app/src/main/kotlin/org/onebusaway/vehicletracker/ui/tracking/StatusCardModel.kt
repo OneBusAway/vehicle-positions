@@ -18,6 +18,9 @@ import java.time.ZoneId
 internal sealed interface StatusCardModel {
     val tone: StatusTone
 
+    /** The trip has come to its last stop: that is the stop the model carries, and none is next. */
+    val arrived: Boolean get() = false
+
     /** On time, late or early: [status] is one of those three. */
     data class Adherence(
         override val tone: StatusTone,
@@ -26,6 +29,7 @@ internal sealed interface StatusCardModel {
         val nextStop: TripStop,
         val distanceToNextStopM: Double,
         val zone: ZoneId,
+        override val arrived: Boolean = false,
     ) : StatusCardModel {
         /**
          * The card's answer in whole minutes, positive late. The answer follows the colour: 0, On time, across the
@@ -41,6 +45,7 @@ internal sealed interface StatusCardModel {
         val deviationSec: Double,
         val nextStop: TripStop,
         val zone: ZoneId,
+        override val arrived: Boolean = false,
     ) : StatusCardModel
 
     /**
@@ -54,13 +59,18 @@ internal sealed interface StatusCardModel {
         val distanceToNextStopM: Double,
         val zone: ZoneId,
         val fromFrequencies: Boolean,
+        override val arrived: Boolean = false,
     ) : StatusCardModel
 
     /**
      * On the route, on a run frequencies.txt runs: its stops' times are the pattern each run follows, so there are no
      * times to judge it by or to show.
      */
-    data class Unscheduled(val nextStop: TripStop, val distanceToNextStopM: Double) : StatusCardModel {
+    data class Unscheduled(
+        val nextStop: TripStop,
+        val distanceToNextStopM: Double,
+        override val arrived: Boolean = false,
+    ) : StatusCardModel {
         override val tone get() = StatusTone.NEUTRAL
     }
 
@@ -88,7 +98,7 @@ internal fun statusCardModel(tracking: TrackingState, vehicleId: String?): Statu
     val adherence = tracking.adherence
     val geometry = tracking.geometry
     return when {
-        adherence != null && geometry != null -> judged(adherence, geometry)
+        adherence != null && geometry != null -> judged(adherence, geometry, tracking.reachedLastStop)
         tracking.active && geometry == null -> StatusCardModel.NoSchedule
         else -> StatusCardModel.WaitingForGps(
             geometry?.stops?.firstOrNull(),
@@ -99,33 +109,38 @@ internal fun statusCardModel(tracking: TrackingState, vehicleId: String?): Statu
     }
 }
 
-private fun judged(adherence: Adherence, trip: TripGeometry): StatusCardModel {
+private fun judged(adherence: Adherence, trip: TripGeometry, arrived: Boolean): StatusCardModel {
     val tone = adherenceTone(adherence)
     val zone = trip.timezone
+    // Also when the vehicle has since gone back along the route, where a stop it has served would be the next one.
+    val stop = if (arrived) trip.stops.last() else adherence.nextStop
     return when (adherence.status) {
         AdherenceStatus.ON_TIME, AdherenceStatus.EARLY, AdherenceStatus.LATE -> StatusCardModel.Adherence(
             tone = tone,
             status = adherence.status,
             deviationSec = adherence.scheduleDeviationSec,
-            nextStop = adherence.nextStop,
+            nextStop = stop,
             distanceToNextStopM = adherence.distanceToNextStopM,
             zone = zone,
+            arrived = arrived,
         )
         AdherenceStatus.OFF_SCHEDULE -> StatusCardModel.OffSchedule(
             tone = tone,
             deviationSec = adherence.scheduleDeviationSec,
-            nextStop = adherence.nextStop,
+            nextStop = stop,
             zone = zone,
+            arrived = arrived,
         )
         AdherenceStatus.OFF_ROUTE -> StatusCardModel.OffRoute(
             tone = tone,
             distanceFromRouteM = adherence.projection.distanceToShape,
-            nextStop = adherence.nextStop,
+            nextStop = stop,
             distanceToNextStopM = adherence.distanceToNextStopM,
             zone = zone,
             fromFrequencies = trip.fromFrequencies,
+            arrived = arrived,
         )
-        AdherenceStatus.UNSCHEDULED -> StatusCardModel.Unscheduled(adherence.nextStop, adherence.distanceToNextStopM)
+        AdherenceStatus.UNSCHEDULED -> StatusCardModel.Unscheduled(stop, adherence.distanceToNextStopM, arrived)
     }
 }
 

@@ -46,7 +46,7 @@ internal const val ROUTE_PROGRESS_MAX = 100
 /**
  * Where the [vehicle] and the stop it reaches next are on the notification's bar, out of [ROUTE_PROGRESS_MAX]. In
  * steps that size, so the bar has the notification posted again about a hundred times in a trip, not at every fix.
- * [nextStop] is null once the vehicle is at the last stop.
+ * [nextStop] is null once the vehicle is at the last stop, and stays so if it then drives back.
  */
 internal data class RouteProgress(val vehicle: Int, val nextStop: Int?)
 
@@ -104,7 +104,7 @@ internal fun notificationText(
         is StatusCardModel.WaitingForGps -> NotificationStatus.WaitingForGps
         is StatusCardModel.Unscheduled, StatusCardModel.NoSchedule -> NotificationStatus.NoSchedule
     }
-    val (nextStop, zone) = when (model) {
+    val (nextStop, zone) = if (model.arrived) null to null else when (model) {
         is StatusCardModel.Adherence -> model.nextStop to model.zone
         is StatusCardModel.OffSchedule -> model.nextStop to model.zone
         // The line gives the next stop's time, which on a run frequencies.txt runs is the pattern's.
@@ -134,5 +134,5 @@ private fun routeProgress(tracking: TrackingState): RouteProgress? {
     // Down for the vehicle and up for the stop, so the vehicle never shows at a stop it hasn't reached.
     val vehicle = floor(onBar(adherence.projection.alongShape)).toInt().coerceIn(0, ROUTE_PROGRESS_MAX)
     val nextStop = ceil(onBar(adherence.nextStop.alongShapeM)).toInt().coerceIn(0, ROUTE_PROGRESS_MAX)
-    return RouteProgress(vehicle, nextStop.takeIf { it > vehicle })
+    return RouteProgress(vehicle, nextStop.takeIf { it > vehicle && !tracking.reachedLastStop })
 }

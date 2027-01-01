@@ -168,7 +168,7 @@ fun Context.glEsVersion(): Int = getSystemService(ActivityManager::class.java).d
  * the vehicle waits for it, so the camera never starts one way up and turns to the other. Under the
  * trip is the agency's street map once the file is on the phone, and a plain background until then,
  * with a note while the first copy downloads. The note and Re-center sit at the bottom left, inside
- * [controlsPadding].
+ * [controlsPadding]. Once the trip has [reachedLastStop], no stop is the next one.
  */
 @Composable
 fun RouteMap(
@@ -180,11 +180,12 @@ fun RouteMap(
     contentPadding: PaddingValues,
     controlsPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    reachedLastStop: Boolean = false,
 ) {
     // A map draws its colours once, so a change of theme is another map.
     val dark = isSystemInDarkTheme()
     key(dark) {
-        ThemedRouteMap(dark, geometry, adherence, mapFile, vehicleRing, up, contentPadding, controlsPadding, modifier)
+        ThemedRouteMap(dark, geometry, adherence, reachedLastStop, mapFile, vehicleRing, up, contentPadding, controlsPadding, modifier)
     }
 }
 
@@ -194,6 +195,7 @@ private fun ThemedRouteMap(
     dark: Boolean,
     geometry: TripGeometry,
     adherence: Adherence?,
+    reachedLastStop: Boolean,
     mapFile: MapFileState,
     vehicleRing: Int,
     up: MapUp?,
@@ -212,7 +214,7 @@ private fun ThemedRouteMap(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(geometry, adherence) { controller.show(geometry, adherence) }
+    LaunchedEffect(geometry, adherence, reachedLastStop) { controller.show(geometry, adherence, reachedLastStop) }
     LaunchedEffect(vehicleRing) { controller.ringVehicle(vehicleRing) }
     LaunchedEffect(up) { controller.orient(up) }
     val density = LocalDensity.current
@@ -379,6 +381,7 @@ private class RouteMapController(
 
     private var latestGeometry: TripGeometry? = null
     private var latestAdherence: Adherence? = null
+    private var reachedLastStop = false
     private var drawnGeometry: TripGeometry? = null
     private var drawnAdherence: Adherence? = null
     private var shape: ShapeGeometry? = null
@@ -466,9 +469,11 @@ private class RouteMapController(
         render()
     }
 
-    fun show(geometry: TripGeometry, adherence: Adherence?) {
+    /** The fix that reaches the last stop comes with [reachedLastStop] already set, so [render] draws them together. */
+    fun show(geometry: TripGeometry, adherence: Adherence?, reachedLastStop: Boolean) {
         latestGeometry = geometry
         latestAdherence = adherence
+        this.reachedLastStop = reachedLastStop
         render()
     }
 
@@ -581,7 +586,7 @@ private class RouteMapController(
         val up = up ?: return
         drawnAdherence = adherence
         val shape = shape ?: return
-        val next = routeMapState(geometry, shape, adherence, heading)
+        val next = routeMapState(geometry, shape, adherence, heading, reachedLastStop)
         drawFix(map, style, geometry, up, previous = state, next = next)
         state = next
     }

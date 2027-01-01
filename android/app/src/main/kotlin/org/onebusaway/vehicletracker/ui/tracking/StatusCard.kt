@@ -228,43 +228,44 @@ private fun statusAnnouncement(model: StatusCardModel): String =
 
 /**
  * The card's two lines under the answer: the stop it was judged against, then that stop's time and distance, or the
- * reports [waiting] in its place.
+ * reports [waiting] in its place. Once the trip has come to its last stop, the stop's name stands without Next, and its
+ * time without the distance.
  */
 @Composable
 private fun StatusLines(model: StatusCardModel, waiting: ReportsWaiting?, hasProblem: Boolean = false) {
-    val line1: String
+    val line1: String?
     val line1Emphasis: String?
     val line2: String
     when (model) {
         is StatusCardModel.Adherence -> {
-            line1 = stringResource(R.string.tracking_adherence_next_stop)
+            line1 = nextLabel(model)
             line1Emphasis = model.nextStop.name
-            line2 = nextStopDetail(model.nextStop, model.distanceToNextStopM, model.zone)
+            line2 = nextStopDetail(model.nextStop, model.distanceToNextStopM.takeUnless { model.arrived }, model.zone)
         }
         is StatusCardModel.OffSchedule -> {
             line1 = stringResource(R.string.tracking_adherence_off_schedule)
             line1Emphasis = stringResource(R.string.tracking_adherence_right_run)
             line2 = stringResource(
-                R.string.tracking_adherence_off_schedule_next,
+                if (model.arrived) R.string.tracking_adherence_next_stop_detail else R.string.tracking_adherence_off_schedule_next,
                 isolated(model.nextStop.name),
                 formatClock(model.nextStop.arrivalAt, model.zone, LocalLocale.current.platformLocale),
             )
         }
         is StatusCardModel.OffRoute -> {
-            line1 = stringResource(R.string.tracking_adherence_next_stop)
+            line1 = nextLabel(model)
             line1Emphasis = model.nextStop.name
             line2 = if (model.fromFrequencies) {
                 // As on the route below: the stop's time is the pattern's.
-                distanceText(model.distanceToNextStopM)
+                if (model.arrived) "" else distanceText(model.distanceToNextStopM)
             } else {
-                nextStopDetail(model.nextStop, model.distanceToNextStopM, model.zone)
+                nextStopDetail(model.nextStop, model.distanceToNextStopM.takeUnless { model.arrived }, model.zone)
             }
         }
         // The stop's time is the pattern's, not this run's, so only how far it is.
         is StatusCardModel.Unscheduled -> {
-            line1 = stringResource(R.string.tracking_adherence_next_stop)
+            line1 = nextLabel(model)
             line1Emphasis = model.nextStop.name
-            line2 = distanceText(model.distanceToNextStopM)
+            line2 = if (model.arrived) "" else distanceText(model.distanceToNextStopM)
         }
         is StatusCardModel.WaitingForGps -> {
             val firstStop = model.firstStop
@@ -296,7 +297,7 @@ private fun StatusLines(model: StatusCardModel, waiting: ReportsWaiting?, hasPro
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(line1, style = MaterialTheme.typography.statusLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (line1 != null) Text(line1, style = MaterialTheme.typography.statusLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (line1Emphasis != null) {
             Text(
                 text = line1Emphasis,
@@ -335,10 +336,17 @@ private fun WaitingLine(waiting: ReportsWaiting) {
     )
 }
 
-/** The stop's scheduled time on the agency's clock, then how far along the route it is. */
+/** Next, beside the stop's name. Null at the last stop, which is not ahead any more. */
 @Composable
-private fun nextStopDetail(stop: TripStop, distanceM: Double, zone: ZoneId): String =
-    stringResource(R.string.tracking_adherence_next_stop_detail, formatClock(stop.arrivalAt, zone, LocalLocale.current.platformLocale), distanceText(distanceM))
+private fun nextLabel(model: StatusCardModel): String? =
+    if (model.arrived) null else stringResource(R.string.tracking_adherence_next_stop)
+
+/** The stop's scheduled time on the agency's clock, then how far along the route it is, unless [distanceM] is null. */
+@Composable
+private fun nextStopDetail(stop: TripStop, distanceM: Double?, zone: ZoneId): String {
+    val time = formatClock(stop.arrivalAt, zone, LocalLocale.current.platformLocale)
+    return if (distanceM == null) time else stringResource(R.string.tracking_adherence_next_stop_detail, time, distanceText(distanceM))
+}
 
 /** What the problem line says: what is wrong, then what it means for the driver. */
 private data class ProblemLineText(val icon: Int, val title: Int, val detail: Int)
