@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -204,7 +205,7 @@ func TestStore_ChangeEndsASignInItWaitedFor(t *testing.T) {
 					t.Cleanup(func() { store.SetClock(nil) })
 					fx := storetest.NewAuditFixture(t, store)
 					if tt.name == "a role change" {
-						_, err := store.CreateUser(ctx, "Other Admin", "other-admin@example.org", "password123", model.RoleAdmin)
+						_, err := store.CreateUser(ctx, "Other Admin", fmt.Sprintf("other-admin-%d@example.org", time.Now().UnixNano()), "password123", model.RoleAdmin)
 						require.NoError(t, err)
 					}
 					user := storetest.CheckedUser(t, store, fx.UserID)

@@ -269,7 +269,11 @@ func HandleUpdateUser(st store.UserUpdater) http.HandlerFunc {
 				return
 			}
 			if errors.Is(err, store.ErrLastActiveAdmin) {
-				httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "cannot demote the last active admin"})
+				msg := "cannot demote the last active admin"
+				if req.Active != nil && !*req.Active {
+					msg = "cannot deactivate the last active admin"
+				}
+				httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": msg})
 				return
 			}
 			slog.Error("failed to update user", "id", id, "error", err)
