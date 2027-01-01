@@ -1,8 +1,10 @@
 package api
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -61,6 +63,10 @@ type catalogTripSummary struct {
 	EndsAt      time.Time `json:"ends_at"`
 	FirstStop   string    `json:"first_stop"`
 	LastStop    string    `json:"last_stop"`
+
+	// ServiceDate is the day the trip's times are on. It is the list's own
+	// date, except near midnight in a list asked for with no date.
+	ServiceDate string `json:"service_date"`
 
 	// FromFrequencies is set when frequencies.txt runs the trip, as on the
 	// trip itself: StartsAt and EndsAt are then the pattern's, not the times
@@ -156,27 +162,77 @@ func (c *GTFSCatalog) handleRouteTrips() http.HandlerFunc {
 		}
 		date := r.URL.Query().Get("date")
 		if date == "" {
-			date = ix.ServiceDate(c.now())
+			now := c.now()
+			runs := runsNearestNow(ix, routeID, now)
+			httpx.WriteJSON(w, http.StatusOK, routeTripsResponse(ix, routeID, listDate(runs, ix.ServiceDate(now), now), runs))
+			return
 		}
 		dayStart, ok := c.serviceDay(w, ix, date)
 		if !ok {
 			return
 		}
-
 		trips := ix.TripsOnRoute(routeID, date)
-		out := catalogRouteTripsResponse{RouteID: routeID, ServiceDate: date, Timezone: ix.Timezone().String(),
-			Trips: make([]catalogTripSummary, 0, len(trips))}
+		runs := make([]catalogTripSummary, 0, len(trips))
 		for _, trip := range trips {
-			first, last := trip.StopTimes[0], trip.StopTimes[len(trip.StopTimes)-1]
-			out.Trips = append(out.Trips, catalogTripSummary{
-				ID: trip.ID, Headsign: trip.Headsign, DirectionID: directionJSON(trip.DirectionID),
-				ShortName: trip.ShortName, BlockID: trip.BlockID,
-				StartsAt: dayStart.Add(first.Departure), EndsAt: dayStart.Add(last.Arrival),
-				FirstStop: first.StopName, LastStop: last.StopName,
-				FromFrequencies: trip.InFrequencies(),
-			})
+			runs = append(runs, tripSummary(trip, date, dayStart))
 		}
-		httpx.WriteJSON(w, http.StatusOK, out)
+		httpx.WriteJSON(w, http.StatusOK, routeTripsResponse(ix, routeID, date, runs))
+	}
+}
+
+func routeTripsResponse(ix *rider.Index, routeID, date string, runs []catalogTripSummary) catalogRouteTripsResponse {
+	return catalogRouteTripsResponse{RouteID: routeID, ServiceDate: date, Timezone: ix.Timezone().String(), Trips: runs}
+}
+
+// runsNearestNow lists each of the route's trips on the service date handleTrip
+// gives it when asked for none, so the run a driver reads in the list is the
+// one they start. For most of the day that is every trip of the service day.
+// Near midnight it is also the next day's first runs, which the day before's
+// list showed a day too early or, on a service that starts that day, not at
+// all. A trip that runs on neither day, which handleTrip refuses, is left out.
+func runsNearestNow(ix *rider.Index, routeID string, now time.Time) []catalogTripSummary {
+	trips := ix.RouteTrips(routeID)
+	runs := make([]catalogTripSummary, 0, len(trips))
+	for _, trip := range trips {
+		date := ix.RunServiceDate(trip, now)
+		dayStart, err := rider.ServiceDayStart(date, ix.Timezone())
+		if err != nil || !ix.ActiveOn(trip, date) {
+			continue
+		}
+		runs = append(runs, tripSummary(trip, date, dayStart))
+	}
+	slices.SortStableFunc(runs, func(a, b catalogTripSummary) int { return a.StartsAt.Compare(b.StartsAt) })
+	return runs
+}
+
+// listDate is the date of a list asked for with none. It is the service date,
+// until 03:00 the day before's, while one of that day's runs is still to
+// finish, and then the day of the next run that is: the apps show it over the
+// list, and Android starts no run that is on another day. A trip in
+// frequencies.txt has only its pattern's times, so it always counts.
+func listDate(runs []catalogTripSummary, serviceDate string, now time.Time) string {
+	next := ""
+	for _, run := range runs {
+		switch {
+		case !run.FromFrequencies && run.EndsAt.Before(now):
+		case run.ServiceDate == serviceDate:
+			return serviceDate
+		case next == "":
+			next = run.ServiceDate
+		}
+	}
+	return cmp.Or(next, serviceDate)
+}
+
+// tripSummary is the trip's run on the service date that starts at dayStart.
+func tripSummary(trip *rider.TripInfo, date string, dayStart time.Time) catalogTripSummary {
+	first, last := trip.StopTimes[0], trip.StopTimes[len(trip.StopTimes)-1]
+	return catalogTripSummary{
+		ID: trip.ID, Headsign: trip.Headsign, DirectionID: directionJSON(trip.DirectionID),
+		ShortName: trip.ShortName, BlockID: trip.BlockID, ServiceDate: date,
+		StartsAt: dayStart.Add(first.Departure), EndsAt: dayStart.Add(last.Arrival),
+		FirstStop: first.StopName, LastStop: last.StopName,
+		FromFrequencies: trip.InFrequencies(),
 	}
 }
 
