@@ -319,7 +319,7 @@ func auditHeadline(f audit.AuditFilter, rows []auditRow) string {
 func (ui *AdminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	from, through := query.Get("from"), query.Get("through")
-	filter, problem := audit.ParseAuditFilter(query)
+	filter, problemField, problem := audit.ParseAuditFilter(query)
 	page := adminPageNumber(query)
 	loc := pageLocation(ui.reports.Index())
 	hasDateFilter := filter.FromDate != nil || filter.ThroughDate != nil
@@ -381,7 +381,7 @@ func (ui *AdminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 		"Page":          "audit",
 		"Headline":      auditHeadline(filter, rows),
 		"Error":         problem,
-		"DatesWrong":    problem != "" && (from != "" || through != ""),
+		"ErrorField":    problemField,
 		"Rows":          rows,
 		"Chips":         chips,
 		"Filter":        filter,

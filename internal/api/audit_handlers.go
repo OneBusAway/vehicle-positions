@@ -51,7 +51,7 @@ func HandleListAuditEntries(store audit.AuditLogLister, index func() *rider.Inde
 			return
 		}
 
-		filter, problem := audit.ParseAuditFilter(r.URL.Query())
+		filter, _, problem := audit.ParseAuditFilter(r.URL.Query())
 		if problem != "" {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
 			return
