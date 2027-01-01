@@ -218,15 +218,21 @@ rounds after 30s, 1m, 2m, 5m, 15m and 30m, up to 10 total attempts, leaving
 the sender free to deliver other alerts while it waits. For `429` and `503`, a
 valid `Retry-After` header (capped at 24 hours) takes precedence when it is
 longer than the normal backoff or scheduled delay; missing or invalid headers
-use the normal schedule. Posts go out one at a time, in order, without holding
-up the alerts or any request. Deliveries are persisted in the PostgreSQL
+use the normal schedule. In the first hour after a post is queued, a
+`Retry-After` above zero replaces that schedule: the attempt does not count
+toward the 10, unless it is the post's first, and the next one comes when the
+receiver asked plus a random wait of up to a fifth of the time since the post
+was queued. So a burst of alerts to a receiver with a rate limit does not use up
+its attempts. Posts go out one at a time, in order, without holding up the
+alerts or any request. Deliveries are persisted in the PostgreSQL
 `alert_webhook_outbox` table and claimed by the sender. A post that still
 fails after all 10 attempts (or gets a non-retryable response) is marked
 `failed` and logs one `ERROR` per alert, naming the alert, the host and the
 status code or why there was no answer; never the rest of the URL or what the
 receiver sent back. An admin can send failed posts again with **Retry** or
 **Retry all** on the **Alerts** page. A retried post keeps its `id` and gets a fresh set of
-attempts. **Retry** refuses a post, and **Retry all** skips it, when there is a
+attempts. Its first hour still runs from when it was first queued, so on an older
+post every attempt counts. **Retry** refuses a post, and **Retry all** skips it, when there is a
 newer one for the same alert. This keeps a late `raised` from following its
 `cleared`. The buttons also leave a `raised` post alone once its alert is over.
 **Retry all** is hidden when it would send nothing.

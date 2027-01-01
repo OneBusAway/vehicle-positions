@@ -880,6 +880,9 @@ newest first, showing each attempt's ID and key, start and completion times,
 duration, outcome, HTTP status, sanitized failure label, accepted `Retry-After`
 and clamping, and the retry decision recorded for that attempt). A manual retry
 resets the outbox attempt counter without removing retained attempt history.
+After a post's first attempt, those that the chat's rate limit put off within an
+hour of queueing are in the history, but add nothing to the counter or to the
+number in **Recent Deliveries**.
 Unfinished attempts show an unknown outcome, missing retry decisions are shown
 as unrecorded, and older attempts may be absent if pruned or if they predated
 attempt history tracking (even when no pruning marker is recorded).
