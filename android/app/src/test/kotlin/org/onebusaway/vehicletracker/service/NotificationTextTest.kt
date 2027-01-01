@@ -9,6 +9,7 @@ import org.onebusaway.vehicletracker.data.ActiveTrip
 import org.onebusaway.vehicletracker.data.ReportsWaiting
 import org.onebusaway.vehicletracker.data.TrackingProblem
 import org.onebusaway.vehicletracker.data.TrackingState
+import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.data.WaitingOutlook
 import org.onebusaway.vehicletracker.engine.AdherenceEvaluator
 import org.onebusaway.vehicletracker.engine.GeoPoint
@@ -63,6 +64,21 @@ class NotificationTextTest {
         val noSchedule = notificationText(TrackingState(active = true, geometry = null), trip, waiting = null)
         assertEquals(NotificationStatus.NoSchedule, noSchedule.status)
         assertNull(noSchedule.nextStop)
+    }
+
+    @Test fun `once the last stop is reached there is no next stop, in the words or on the bar`() {
+        for ((lat, next, progress) in listOf(
+            Triple(47.6088, t1.stops[2], RouteProgress(97, 100)),
+            Triple(47.6000, t1.stops[1], RouteProgress(0, 50)),
+        )) {
+            val onTheWay = TrackingState(active = true, geometry = t1, adherence = evaluator.evaluate(fix(lat, -122.3300, at(8, 10)), previous = null))
+            val before = notificationText(onTheWay, trip, waiting = null, BAKLAVA)
+            assertEquals(next, before.nextStop)
+            assertEquals(progress, before.progress)
+
+            val reached = notificationText(onTheWay.copy(marks = setOf(TripMark.REACHED_LAST_STOP)), trip, waiting = null, BAKLAVA)
+            assertEquals(before.copy(nextStop = null, zone = null, progress = progress.copy(nextStop = null)), reached)
+        }
     }
 
     /** Its time would be the pattern's, not this run's. */

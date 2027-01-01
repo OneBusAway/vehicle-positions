@@ -83,6 +83,7 @@ import org.onebusaway.vehicletracker.data.ActiveTrip
 import org.onebusaway.vehicletracker.data.ServerSetupLink
 import org.onebusaway.vehicletracker.data.TrackingProblem
 import org.onebusaway.vehicletracker.data.TrackingState
+import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.data.api.VehicleDto
 import org.onebusaway.vehicletracker.engine.AdherenceEvaluator
 import org.onebusaway.vehicletracker.engine.AdherenceThresholds
@@ -1143,6 +1144,26 @@ class ScreenFlowTest {
         compose.onNodeWithText(getString(R.string.tracking_end_trip_button)).assertIsDisplayed()
     }
 
+    private val atTheLastStop = TrackingState(
+        active = true,
+        geometry = t1,
+        adherence = judged(47.6088, -122.3300, at(8, 10)),
+        marks = setOf(TripMark.REACHED_LAST_STOP),
+    )
+
+    @Test
+    fun statusCard_namesTheLastStopWithoutNextOnceItIsReached() {
+        var tracking by mutableStateOf(atTheLastStop.copy(marks = emptySet()))
+        compose.setContent { StatusArea(statusCardModel(tracking, vehicleId = "4317"), TrackingProblem.NONE, onSignIn = {}) }
+        val next = compose.onNodeWithText(getString(R.string.tracking_adherence_next_stop))
+        next.assertIsDisplayed()
+
+        tracking = atTheLastStop
+
+        next.assertDoesNotExist()
+        compose.onNodeWithText("Stop ST3").assertIsDisplayed()
+    }
+
     @Test
     fun statusCard_keepsOneHeightInEveryState() {
         val states = listOf(
@@ -1150,6 +1171,8 @@ class ScreenFlowTest {
             // The longest answer, which the card shrinks to fit on one line.
             TrackingState(active = true, geometry = t1, adherence = judged(47.6045, -122.3130, at(8, 5))),
             TrackingState(active = true, geometry = t1, adherence = judged(47.6000, -122.3300, at(8, 0).plusSeconds(6000))),
+            atTheLastStop,
+            atTheLastStop.copy(geometry = t1.copy(fromFrequencies = true), adherence = judged(47.6090, -122.3200, at(8, 10))),
             TrackingState(active = true, geometry = t1),
             TrackingState(active = false, geometry = null),
             TrackingState(active = true, geometry = null),

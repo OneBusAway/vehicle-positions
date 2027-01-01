@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.onebusaway.vehicletracker.data.TrackingState
+import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.engine.AdherenceEvaluator
 import org.onebusaway.vehicletracker.engine.AdherenceStatus
 import org.onebusaway.vehicletracker.engine.TripFixtures
@@ -97,6 +98,33 @@ class StatusCardModelTest {
         assertEquals(StatusCardModel.Unscheduled(t1.stops[1], adherence.distanceToNextStopM), model)
         assertEquals(StatusTone.NEUTRAL, model.tone)
     }
+
+    @Test fun `once the last stop is reached it is the stop on the card, also after driving back`() {
+        val reached = setOf(TripMark.REACHED_LAST_STOP)
+        for ((lat, next) in listOf(47.6090 to "ST3", 47.6000 to "ST2")) {
+            for ((status, trip, fix) in listOf(
+                Triple("on time or late", t1, fix(lat, -122.3300, at(8, 10))),
+                Triple("off schedule", t1, fix(lat, -122.3300, at(9, 50))),
+                Triple("off route", t1, fix(lat, -122.3200, at(8, 10))),
+                Triple("unscheduled", t1.copy(fromFrequencies = true), fix(lat, -122.3300, at(8, 10))),
+            )) {
+                val adherence = requireNotNull(AdherenceEvaluator.of(trip)).evaluate(fix, previous = null)
+                val onTheWay = TrackingState(active = true, geometry = trip, adherence = adherence)
+
+                assertEquals("$status at $lat", next to false, stopOn(statusCardModel(onTheWay, vehicleId = "4317")))
+                assertEquals("$status at $lat", "ST3" to true, stopOn(statusCardModel(onTheWay.copy(marks = reached), vehicleId = "4317")))
+            }
+        }
+    }
+
+    /** The stop the card names, and whether the trip has come to it. */
+    private fun stopOn(model: StatusCardModel) = when (model) {
+        is StatusCardModel.Adherence -> model.nextStop
+        is StatusCardModel.OffSchedule -> model.nextStop
+        is StatusCardModel.OffRoute -> model.nextStop
+        is StatusCardModel.Unscheduled -> model.nextStop
+        else -> error("$model has no stop")
+    }.id to model.arrived
 
     @Test fun `off schedule takes its tone from the direction it is off in`() {
         val farAhead = statusCardModel(atStop1(-1000), vehicleId = "4317")
