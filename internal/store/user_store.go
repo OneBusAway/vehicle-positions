@@ -320,6 +320,15 @@ func updateUser(ctx context.Context, q *db.Queries, now func() time.Time, id int
 	if err != nil {
 		return db.UpdateUserRow{}, fmt.Errorf("update user: %w", err)
 	}
+	if old.Role == model.RoleAdmin && old.Active && role != model.RoleAdmin {
+		admins, err := q.CountActiveUsersByRole(ctx, model.RoleAdmin)
+		if err != nil {
+			return db.UpdateUserRow{}, fmt.Errorf("update user: %w", err)
+		}
+		if admins <= 1 {
+			return db.UpdateUserRow{}, ErrLastActiveAdmin
+		}
+	}
 	row, err := q.UpdateUser(ctx, db.UpdateUserParams{
 		Name:    name,
 		Email:   email,

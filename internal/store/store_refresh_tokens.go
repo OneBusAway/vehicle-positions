@@ -287,6 +287,15 @@ func (s *Store) SetUserActiveAndRevokeSessions(ctx context.Context, id int64, ac
 		}
 		return fmt.Errorf("lock user: %w", err)
 	}
+	if !active && old.Role == model.RoleAdmin && old.Active {
+		admins, err := qtx.CountActiveUsersByRole(ctx, model.RoleAdmin)
+		if err != nil {
+			return fmt.Errorf("set user active: %w", err)
+		}
+		if admins <= 1 {
+			return ErrLastActiveAdmin
+		}
+	}
 
 	// The lock holds the row, so the update cannot miss it. The time is read
 	// under the lock too: a sign-in or a refresh it waited for counts as before
