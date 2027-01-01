@@ -1,6 +1,7 @@
 package rider
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -50,6 +51,40 @@ func TestBuildIndex_StopTimes_ProjectedWhenNoShapeDist(t *testing.T) {
 	assert.InDelta(t, trip.Shape.Cumulative[3], trip.StopTimes[2].AlongShape, 5)
 	assert.InDelta(t, trip.Shape.Length, trip.StopTimes[3].AlongShape, 5, "last LP1 must project to the END of the loop, not the start")
 	assert.Equal(t, 25*time.Hour, trip.StopTimes[0].Arrival)
+}
+
+// A loop's terminal is often nearer the closing leg than the opening one. The trip
+// still starts at the start of its shape, unless the shape itself starts earlier.
+func TestStopTimesAlong_PlacesALoopsFirstStopAtItsStart(t *testing.T) {
+	metres := func(north, east float64) LatLon { return OffsetMetres(LatLon{}, north, east) }
+	loop := NewShapeGeom([]LatLon{metres(0, 0), metres(1000, 0), metres(1000, 1000), metres(0, 1000), metres(0, 0)})
+	terminal, north, south := metres(0, 10), metres(1000, 500), metres(0, 500)
+	twoLaps := NewShapeGeom(append(slices.Clone(loop.Points), loop.Points[1:]...))
+
+	for name, tc := range map[string]struct {
+		shape *ShapeGeom
+		stops []LatLon
+		want  []float64
+	}{
+		"terminal on the closing leg":          {loop, []LatLon{terminal, north, south, terminal}, []float64{0, 1500, 3500, 3990}},
+		"trip that starts halfway round":       {loop, []LatLon{north, south, terminal}, []float64{1500, 3500, 3990}},
+		"trip that starts at the closing pass": {twoLaps, []LatLon{terminal, north, south}, []float64{3990, 5500, 7500}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stopTimes []gtfs.ScheduledStopTime
+			for i, stop := range tc.stops {
+				stopTimes = append(stopTimes, gtfs.ScheduledStopTime{
+					Stop:         &gtfs.Stop{Latitude: &stop.Lat, Longitude: &stop.Lon},
+					StopSequence: i + 1,
+				})
+			}
+			var got []float64
+			for _, st := range stopTimesAlong(stopTimes, tc.shape, 0, true) {
+				got = append(got, st.AlongShape)
+			}
+			assert.InDeltaSlice(t, tc.want, got, 15)
+		})
+	}
 }
 
 func TestBuildIndex_RescalesShapeDistUnits(t *testing.T) {
