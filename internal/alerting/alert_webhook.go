@@ -1962,6 +1962,26 @@ type AlertWebhookStatus struct {
 	Last *AlertWebhookDelivery
 }
 
+func (h *alertWebhook) inSettleWindow(now time.Time) bool {
+	h.mu.Lock()
+	settled := h.settled
+	started := h.started
+	dur := h.settleDuration
+	h.mu.Unlock()
+	return !settled && now.Before(started.Add(dur))
+}
+
+func (h *alertWebhook) knowsAlertHistoryOpen(id int64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, openID := range h.openIDs {
+		if openID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *alertWebhook) status() AlertWebhookStatus {
 	var dbCount int
 	var hasDBCount bool

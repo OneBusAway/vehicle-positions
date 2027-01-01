@@ -1985,6 +1985,23 @@ func (ui *AdminUI) retryAlertWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ui.alertWebhooks != nil {
+		if ui.alerts != nil {
+			entry, err := ui.alertWebhooks.GetAlertWebhookOutbox(r.Context(), id)
+			if err != nil {
+				slog.Error("admin: load alert webhook for retry", "id", id, "error", err)
+				http.Error(w, "internal server error", http.StatusInternalServerError)
+				return
+			}
+			// A failed raised post for an alert that is still open but not
+			// tracked by the running webhook (common just after restart) may be
+			// ended-while-down or still-on; retrying can strand or duplicate it.
+			// Leave it alone until the server knows the alert is still on (#1659).
+			if entry.EventType == "raised" && entry.AlertHistoryID != nil && !entry.AlertOver && !ui.alerts.KnowsAlertHistoryOpen(*entry.AlertHistoryID) {
+				setFlash(w, "webhook_retry_wait")
+				http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
+				return
+			}
+		}
 		n, err := ui.alertWebhooks.RetryFailedAlertWebhook(r.Context(), id)
 		if err != nil {
 			slog.Error("admin: retry alert webhook failed", "id", id, "error", err)
@@ -2009,6 +2026,13 @@ func (ui *AdminUI) retryAllAlertWebhooks(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if ui.alertWebhooks != nil {
+		if ui.alerts != nil && ui.alerts.WebhookInSettleWindow(time.Now()) {
+			// Open failed raised posts cannot be safely retried until the server
+			// knows whether those alerts are still on (#1659).
+			setFlash(w, "webhook_retry_wait")
+			http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
+			return
+		}
 		n, err := ui.alertWebhooks.RetryAllFailedAlertWebhooks(r.Context())
 		if err != nil {
 			slog.Error("admin: retry all alert webhooks failed", "error", err)
