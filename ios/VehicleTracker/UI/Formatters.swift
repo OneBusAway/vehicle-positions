@@ -5,9 +5,47 @@ import UIKit
 /// Text the driver reads at a glance. Every string here is short on purpose.
 enum Formatters {
     nonisolated static func clock(_ date: Date, timezone: String, locale: Locale = .current) -> String {
+        let zone = TimeZone(identifier: timezone) ?? .current
         var style = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale)
-        style.timeZone = TimeZone(identifier: timezone) ?? .current
-        return date.formatted(style)
+        style.timeZone = zone
+        let time = date.formatted(style)
+        guard wallTimeRepeats(date, in: zone) else { return time }
+        // As Android's departure board: the offset tells apart the two
+        // occurrences of a clock time that happens twice, as in the hour the
+        // clocks go back. Every other time stays as it is.
+        let seconds = zone.secondsFromGMT(for: date)
+        let magnitude = abs(seconds)
+        func twoDigits(_ value: Int) -> String { value < 10 ? "0\(value)" : "\(value)" }
+        let offset = "GMT\(seconds < 0 ? "-" : "+")\(twoDigits(magnitude / 3600)):\(twoDigits((magnitude % 3600) / 60))"
+        return "\(time) \(offset)"
+    }
+
+    /// Whether the wall-clock time at `date` happens twice on the zone's
+    /// clock: once for each offset that maps that wall time to an instant the
+    /// zone reads back as the same.
+    private nonisolated static func wallTimeRepeats(_ date: Date, in zone: TimeZone) -> Bool {
+        let offsets = Set([-2.0, 0, 2.0].map { zone.secondsFromGMT(for: date.addingTimeInterval($0 * 86_400)) })
+        guard offsets.count > 1 else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        var wallParts = DateComponents()
+        wallParts.year = parts.year
+        wallParts.month = parts.month
+        wallParts.day = parts.day
+        wallParts.hour = parts.hour
+        wallParts.minute = parts.minute
+        wallParts.second = parts.second
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        guard let wall = utc.date(from: wallParts) else { return false }
+        let occurrences = offsets.filter { offset in
+            let back = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second],
+                                               from: wall.addingTimeInterval(-TimeInterval(offset)))
+            return back.year == parts.year && back.month == parts.month && back.day == parts.day
+                && back.hour == parts.hour && back.minute == parts.minute && back.second == parts.second
+        }
+        return occurrences.count > 1
     }
 
     /// "20261024" as "Saturday, October 24": the agency's service day in words.
