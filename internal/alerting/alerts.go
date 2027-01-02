@@ -268,6 +268,14 @@ func (w *AlertWatcher) KnowsAlertHistoryOpen(id int64) bool {
 	return w.webhook.knowsAlertHistoryOpen(id)
 }
 
+// WebhookAllowsKind reports whether kind is selected for webhook delivery.
+func (w *AlertWatcher) WebhookAllowsKind(kind string) bool {
+	if w == nil || w.webhook == nil {
+		return false
+	}
+	return w.webhook.allowsKind(kind)
+}
+
 // NewAlertWatcher makes a watcher that reads the active trips from trips.
 func NewAlertWatcher(trips model.TripLister, settings AlertSettings) *AlertWatcher {
 	return &AlertWatcher{

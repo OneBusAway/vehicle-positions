@@ -402,8 +402,11 @@ type alertWebhook struct {
 	client   *http.Client
 
 	// open is the alerts raised and not cleared, each as it was raised. Only
-	// the checking goroutine uses it. openIDs mirrors open's alert_history IDs
-	// and is updated by check under mu so admin retry checks can read it safely.
+	// open is the alerts whose raise has been queued, keyed by alertKey; only
+	// the checking goroutine uses it. openIDs holds each raised alert's
+	// alert_history ID when recorded (which may lag behind open after a
+	// transient RaiseAlert failure) and is updated by check under mu so admin
+	// retry checks can read it safely.
 	open    map[alertKey]AlertEntry
 	openIDs map[alertKey]int64
 
@@ -818,6 +821,25 @@ func (h *alertWebhook) check(now time.Time) {
 		}
 		key := keyOf(a)
 		if _, ok := h.open[key]; ok {
+			// A transient RaiseAlert failure leaves the alert tracked in memory
+			// but without an alert_history ID. Retry so clears and admin retry
+			// can reference the row (#1692).
+			if h.store != nil {
+				h.mu.Lock()
+				_, hasID := h.openIDs[key]
+				h.mu.Unlock()
+				if !hasID {
+					if id, err := h.store.RaiseAlert(h.ctx, a); err != nil {
+						if h.ctx.Err() == nil {
+							slog.Error("alert webhook: raise alert", "kind", a.Kind, "trip_id", a.Trip.ID, "error", err)
+						}
+					} else {
+						h.mu.Lock()
+						h.openIDs[key] = id
+						h.mu.Unlock()
+					}
+				}
+			}
 			continue
 		}
 		var histID *int64
@@ -2037,6 +2059,14 @@ func (h *alertWebhook) knowsAlertHistoryOpen(id int64) bool {
 		}
 	}
 	return false
+}
+
+func (h *alertWebhook) allowsKind(kind string) bool {
+	if h == nil || h.cfg.kinds == nil {
+		return true
+	}
+	_, ok := h.cfg.kinds[kind]
+	return ok
 }
 
 func (h *alertWebhook) status() AlertWebhookStatus {
