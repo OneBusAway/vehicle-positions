@@ -110,6 +110,13 @@ type AlertWebhookAdminStore interface {
 	RecordAlertWebhookTest(ctx context.Context, status int, plain string) error
 }
 
+type alertWebhookRetryGuard interface {
+	WebhookStatus() *alerting.AlertWebhookStatus
+	WakeWebhook()
+	WebhookInSettleWindow(time.Time) bool
+	KnowsAlertHistoryOpen(int64) bool
+}
+
 // AdminUI owns the parsed templates and dependencies for all admin pages.
 type AdminUI struct {
 	tmpl           *embeddedTemplates
@@ -119,6 +126,7 @@ type AdminUI struct {
 	failedSignIns  auth.FailedSignInNoter
 	tracker        *tracking.Tracker
 	alerts         *alerting.AlertWatcher
+	alertsGuard    alertWebhookRetryGuard
 	clearedAlerts  alerting.ClearedAlertLister
 	alertsRaised   store.AlertsRaisedLister
 	reports        *reporting.ServiceReporter
@@ -1963,11 +1971,22 @@ func (ui *AdminUI) tripEnd(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin/trips", http.StatusSeeOther)
 }
 
+func (ui *AdminUI) webhookGuard() alertWebhookRetryGuard {
+	if ui.alertsGuard != nil {
+		return ui.alertsGuard
+	}
+	if ui.alerts == nil {
+		return nil
+	}
+	return ui.alerts
+}
+
 // refuseRetryWithoutWebhook reports whether it turned a retry down because no
 // webhook is configured. Nothing would send the post, and moving it to pending
 // would take it off the Alerts page.
 func (ui *AdminUI) refuseRetryWithoutWebhook(w http.ResponseWriter, r *http.Request) bool {
-	if ui.alerts.WebhookStatus() != nil {
+	guard := ui.webhookGuard()
+	if guard != nil && guard.WebhookStatus() != nil {
 		return false
 	}
 	setFlash(w, "webhook_off")
@@ -1984,10 +2003,16 @@ func (ui *AdminUI) retryAlertWebhook(w http.ResponseWriter, r *http.Request) {
 	if ui.refuseRetryWithoutWebhook(w, r) {
 		return
 	}
+	guard := ui.webhookGuard()
 	if ui.alertWebhooks != nil {
-		if ui.alerts != nil {
+		if guard != nil {
 			entry, err := ui.alertWebhooks.GetAlertWebhookOutbox(r.Context(), id)
 			if err != nil {
+				if errors.Is(err, store.ErrWebhookOutboxNotFound) {
+					setFlash(w, "webhook_already_gone")
+					http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
+					return
+				}
 				slog.Error("admin: load alert webhook for retry", "id", id, "error", err)
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 				return
@@ -1996,7 +2021,7 @@ func (ui *AdminUI) retryAlertWebhook(w http.ResponseWriter, r *http.Request) {
 			// tracked by the running webhook (common just after restart) may be
 			// ended-while-down or still-on; retrying can strand or duplicate it.
 			// Leave it alone until the server knows the alert is still on (#1659).
-			if entry.EventType == "raised" && entry.AlertHistoryID != nil && !entry.AlertOver && !ui.alerts.KnowsAlertHistoryOpen(*entry.AlertHistoryID) {
+			if entry.EventType == "raised" && entry.AlertHistoryID != nil && !entry.AlertOver && !guard.KnowsAlertHistoryOpen(*entry.AlertHistoryID) {
 				setFlash(w, "webhook_retry_wait")
 				http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
 				return
@@ -2014,8 +2039,8 @@ func (ui *AdminUI) retryAlertWebhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if ui.alerts != nil {
-		ui.alerts.WakeWebhook()
+	if guard != nil {
+		guard.WakeWebhook()
 	}
 	setFlash(w, "webhook_retried")
 	http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
@@ -2025,8 +2050,9 @@ func (ui *AdminUI) retryAllAlertWebhooks(w http.ResponseWriter, r *http.Request)
 	if ui.refuseRetryWithoutWebhook(w, r) {
 		return
 	}
+	guard := ui.webhookGuard()
 	if ui.alertWebhooks != nil {
-		if ui.alerts != nil && ui.alerts.WebhookInSettleWindow(time.Now()) {
+		if guard != nil && guard.WebhookInSettleWindow(time.Now()) {
 			// Open failed raised posts cannot be safely retried until the server
 			// knows whether those alerts are still on (#1659).
 			setFlash(w, "webhook_retry_wait")
@@ -2045,8 +2071,8 @@ func (ui *AdminUI) retryAllAlertWebhooks(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	if ui.alerts != nil {
-		ui.alerts.WakeWebhook()
+	if guard != nil {
+		guard.WakeWebhook()
 	}
 	setFlash(w, "webhooks_retried")
 	http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
