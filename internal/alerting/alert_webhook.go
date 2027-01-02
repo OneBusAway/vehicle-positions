@@ -402,18 +402,19 @@ type alertWebhook struct {
 	client   *http.Client
 
 	// open is the alerts raised and not cleared, each as it was raised. Only
-	// the checking goroutine uses it.
+	// the checking goroutine uses it. openIDs mirrors open's alert_history IDs
+	// and is updated by check under mu so admin retry checks can read it safely.
 	open    map[alertKey]AlertEntry
 	openIDs map[alertKey]int64
 
 	// fromStart is alerts that were already open before this run started.
 	fromStart map[alertKey]AlertEntry
 
-	// settled is set once the settle window after startup has passed.
+	// settled and started track the post-start settle window; check updates
+	// them under mu so status and admin retry checks read consistent values.
 	settled        bool
 	settleDuration time.Duration
 
-	// started is when the webhook started, the start of what last covers.
 	started time.Time
 
 	deliveredCount atomic.Uint64
@@ -756,16 +757,19 @@ func (h *alertWebhook) check(now time.Time) {
 		current[key] = a
 		delete(h.fromStart, key)
 	}
+	h.mu.Lock()
 	if now.Before(h.started) {
 		h.started = now
 	}
-	cleared := make([]AlertEntry, 0)
-	var settledFromStart map[alertKey]struct{}
-	settling := !h.settled && now.Before(h.started.Add(h.settleDuration))
+	startedAt := h.started
+	settling := !h.settled && now.Before(startedAt.Add(h.settleDuration))
 	if !settling && len(h.fromStart) > 0 {
 		h.settled = true
 	}
+	h.mu.Unlock()
 
+	cleared := make([]AlertEntry, 0)
+	var settledFromStart map[alertKey]struct{}
 	for key, a := range h.open {
 		if _, ok := current[key]; !ok {
 			if _, openAtStart := h.fromStart[key]; openAtStart {
@@ -786,17 +790,19 @@ func (h *alertWebhook) check(now time.Time) {
 	for _, a := range cleared {
 		key := keyOf(a)
 		var histID *int64
+		h.mu.Lock()
 		if id, ok := h.openIDs[key]; ok {
 			histID = &id
 			delete(h.openIDs, key)
 		}
+		h.mu.Unlock()
 		if h.store != nil && histID != nil {
 			// Alerts left open before restart that never reappeared during settle
 			// went away while down or unobservable at startup, so match
-			// AlertRecorder's ClearAlertsLeftOpen by stamping h.started instead of now.
+			// AlertRecorder's ClearAlertsLeftOpen by stamping startedAt instead of now.
 			clearAt := now
 			if _, fromStart := settledFromStart[key]; fromStart {
-				clearAt = h.started
+				clearAt = startedAt
 			}
 			if err := h.store.ClearAlert(h.ctx, *histID, clearAt); err != nil && h.ctx.Err() == nil {
 				slog.Error("alert webhook: clear alert", "kind", a.Kind, "trip_id", a.Trip.ID, "error", err)
@@ -827,7 +833,9 @@ func (h *alertWebhook) check(now time.Time) {
 				}
 			} else {
 				histID = &id
+				h.mu.Lock()
 				h.openIDs[key] = id
+				h.mu.Unlock()
 			}
 		}
 		h.open[key] = a
@@ -2009,6 +2017,26 @@ type AlertWebhookStatus struct {
 	// Last is the most recent post sent or given up on, nil when none has
 	// been since the server started.
 	Last *AlertWebhookDelivery
+}
+
+func (h *alertWebhook) inSettleWindow(now time.Time) bool {
+	h.mu.Lock()
+	settled := h.settled
+	started := h.started
+	dur := h.settleDuration
+	h.mu.Unlock()
+	return !settled && now.Before(started.Add(dur))
+}
+
+func (h *alertWebhook) knowsAlertHistoryOpen(id int64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, openID := range h.openIDs {
+		if openID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *alertWebhook) status() AlertWebhookStatus {

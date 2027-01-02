@@ -1170,3 +1170,155 @@ func TestAlertsPage_ClearedFormCarriesWebhookFilters(t *testing.T) {
 	assert.Contains(t, prefix, `name="wh_q" value="T-FORM"`)
 	assert.Contains(t, prefix, `name="wh_page" value="2"`)
 }
+
+type stubAlertWebhookRetryGuard struct {
+	status    *alerting.AlertWebhookStatus
+	inSettle  bool
+	openIDs   map[int64]bool
+	wakeCount int
+}
+
+func (s *stubAlertWebhookRetryGuard) WebhookStatus() *alerting.AlertWebhookStatus {
+	return s.status
+}
+
+func (s *stubAlertWebhookRetryGuard) WakeWebhook() {
+	s.wakeCount++
+}
+
+func (s *stubAlertWebhookRetryGuard) WebhookInSettleWindow(time.Time) bool {
+	return s.inSettle
+}
+
+func (s *stubAlertWebhookRetryGuard) KnowsAlertHistoryOpen(id int64) bool {
+	return s.openIDs[id]
+}
+
+func TestAlertWebhook_RetryWaitAndMissingOutbox(t *testing.T) {
+	newStubUI := func(t *testing.T, guard *stubAlertWebhookRetryGuard) (*admintest.NoopStore, *http.ServeMux) {
+		t.Helper()
+		ui := newTestAdminUI(t)
+		ui.alertsGuard = guard
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+		return ui.alertWebhooks.(*admintest.NoopStore), mux
+	}
+
+	t.Run("single retry waits when raised alert is not yet known open", func(t *testing.T) {
+		histID := int64(42)
+		guard := &stubAlertWebhookRetryGuard{
+			status:  &alerting.AlertWebhookStatus{Host: "hooks.example.org"},
+			openIDs: map[int64]bool{},
+		}
+		store, mux := newStubUI(t, guard)
+		id, err := store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+			Status:         "failed",
+			EventType:      "raised",
+			AlertHistoryID: &histID,
+			LastError:      "500 Internal Server Error",
+		})
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/"+strconv.FormatInt(id, 10)+"/retry", nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusSeeOther, w.Code)
+		assert.Equal(t, "/admin/alerts", w.Header().Get("Location"))
+		assert.Contains(t, w.Header().Get("Set-Cookie"), "vp_flash=webhook_retry_wait")
+		assert.Zero(t, guard.wakeCount)
+
+		failed, err := store.CountFailedAlertWebhooks(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, 1, failed)
+
+		// Verify the flash message renders when following the redirect.
+		follow := httptest.NewRequest(http.MethodGet, "/admin/alerts", nil)
+		follow.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		for _, c := range w.Result().Cookies() {
+			follow.AddCookie(c)
+		}
+		fw := httptest.NewRecorder()
+		mux.ServeHTTP(fw, follow)
+		assert.Equal(t, http.StatusOK, fw.Code)
+		assert.Contains(t, fw.Body.String(), "The server is still finding out which alerts are on. Try again in a minute.")
+
+		// Once the watcher confirms the alert is still open, single retry succeeds.
+		guard.openIDs[histID] = true
+		req2 := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/"+strconv.FormatInt(id, 10)+"/retry", nil)
+		req2.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w2 := httptest.NewRecorder()
+		mux.ServeHTTP(w2, req2)
+
+		assert.Equal(t, http.StatusSeeOther, w2.Code)
+		assert.Contains(t, w2.Header().Get("Set-Cookie"), "vp_flash=webhook_retried")
+		assert.Equal(t, 1, guard.wakeCount)
+
+		failed, err = store.CountFailedAlertWebhooks(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, 0, failed)
+	})
+
+	t.Run("single retry on missing outbox redirects with already_gone", func(t *testing.T) {
+		guard := &stubAlertWebhookRetryGuard{
+			status:  &alerting.AlertWebhookStatus{Host: "hooks.example.org"},
+			openIDs: map[int64]bool{},
+		}
+		_, mux := newStubUI(t, guard)
+
+		req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/999/retry", nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusSeeOther, w.Code)
+		assert.Equal(t, "/admin/alerts", w.Header().Get("Location"))
+		assert.Contains(t, w.Header().Get("Set-Cookie"), "vp_flash=webhook_already_gone")
+		assert.Zero(t, guard.wakeCount)
+	})
+
+	t.Run("retry-all waits during settle window and succeeds once settled", func(t *testing.T) {
+		histID := int64(42)
+		guard := &stubAlertWebhookRetryGuard{
+			status:   &alerting.AlertWebhookStatus{Host: "hooks.example.org"},
+			inSettle: true,
+			openIDs:  map[int64]bool{},
+		}
+		store, mux := newStubUI(t, guard)
+		_, err := store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+			Status:         "failed",
+			EventType:      "raised",
+			AlertHistoryID: &histID,
+			LastError:      "500 Internal Server Error",
+		})
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/retry-all", nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusSeeOther, w.Code)
+		assert.Contains(t, w.Header().Get("Set-Cookie"), "vp_flash=webhook_retry_wait")
+		assert.Zero(t, guard.wakeCount)
+
+		failed, err := store.CountFailedAlertWebhooks(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, 1, failed)
+
+		guard.inSettle = false
+		req2 := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/retry-all", nil)
+		req2.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w2 := httptest.NewRecorder()
+		mux.ServeHTTP(w2, req2)
+
+		assert.Equal(t, http.StatusSeeOther, w2.Code)
+		assert.Contains(t, w2.Header().Get("Set-Cookie"), "vp_flash=webhooks_retried")
+		assert.Equal(t, 1, guard.wakeCount)
+
+		failed, err = store.CountFailedAlertWebhooks(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, 0, failed)
+	})
+}

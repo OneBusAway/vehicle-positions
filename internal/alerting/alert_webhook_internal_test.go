@@ -15,6 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 // TestAheadWords says a bunched vehicle's gap and its stop's headway to the
@@ -1361,4 +1363,229 @@ func TestAlertWebhookStatusIgnoresOtherInstanceClaimLease(t *testing.T) {
 	store.mu.Unlock()
 
 	assert.Equal(t, retryAt, h.status().RetryAt)
+}
+
+type restartTestSource struct {
+	mu     sync.Mutex
+	alerts []AlertEntry
+}
+
+func (s *restartTestSource) List(context.Context, time.Time) ([]AlertEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]AlertEntry, len(s.alerts))
+	copy(out, s.alerts)
+	return out, nil
+}
+
+func (s *restartTestSource) set(alerts ...AlertEntry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.alerts = alerts
+}
+
+type restartTestWebhookStore struct {
+	AlertWebhookStore
+
+	mu          sync.Mutex
+	openRows    []OpenAlertRecord
+	raisedID    int64
+	enqueuedIDs []int64
+	clearedIDs  []int64
+}
+
+func (s *restartTestWebhookStore) ListOpenAlertHistory(context.Context) ([]OpenAlertRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]OpenAlertRecord, len(s.openRows))
+	copy(out, s.openRows)
+	return out, nil
+}
+
+func (*restartTestWebhookStore) ListUnsentClearedAlertHistory(context.Context) ([]ClearedAlertRecord, error) {
+	return nil, nil
+}
+
+func (s *restartTestWebhookStore) RaiseAlert(_ context.Context, _ AlertEntry) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.raisedID, nil
+}
+
+func (s *restartTestWebhookStore) ClearAlert(_ context.Context, id int64, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearedIDs = append(s.clearedIDs, id)
+	return nil
+}
+
+func (s *restartTestWebhookStore) EnqueueAlertWebhook(_ context.Context, _ WebhookOutboxEntry) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := int64(len(s.enqueuedIDs) + 1)
+	s.enqueuedIDs = append(s.enqueuedIDs, id)
+	return id, nil
+}
+
+func (*restartTestWebhookStore) ClaimPendingAlertWebhooks(context.Context, time.Time, int) ([]WebhookOutboxEntry, error) {
+	return nil, nil
+}
+
+func (*restartTestWebhookStore) ListScheduledAlertWebhookRetries(context.Context, int) ([]WebhookRetrySchedule, error) {
+	return nil, nil
+}
+
+func (*restartTestWebhookStore) CountPendingAlertWebhooks(context.Context) (int, error) {
+	return 0, nil
+}
+
+func TestAlertWebhookRetryGuards_RestartCases(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0).UTC()
+	settings := AlertSettings{QuietAfter: 5 * time.Minute}
+	timing := AlertWebhookTiming{
+		Interval:  time.Hour,
+		Timeout:   time.Second,
+		Backoff:   []time.Duration{time.Millisecond},
+		QueueSize: 10,
+	}
+
+	quietAlert := AlertEntry{
+		Kind:  AlertQuiet,
+		Since: start.Add(-2 * time.Minute),
+		Trip: model.TripSummary{
+			ID:        42,
+			VehicleID: "bus-42",
+			RouteID:   "R1",
+		},
+	}
+
+	t.Run("alert ended while down stays unknown and settle expires", func(t *testing.T) {
+		source := &restartTestSource{}
+		// Pre-restart row whose raised post failed has HasOutbox == false, so
+		// initFromStore omits it from open/openIDs on purpose.
+		store := &restartTestWebhookStore{
+			openRows: []OpenAlertRecord{{
+				ID:        42,
+				Kind:      AlertQuiet,
+				VehicleID: "bus-42",
+				TripID:    42,
+				RouteID:   "R1",
+				RaisedAt:  start.Add(-15 * time.Minute),
+				HasOutbox: false,
+			}},
+		}
+		h := newAlertWebhookWithStoreAt(
+			AlertWebhookConfig{url: "https://hooks.example.org/hook", Host: "hooks.example.org"},
+			source,
+			settings,
+			nil,
+			timing,
+			store,
+			start,
+		)
+		defer h.Stop()
+
+		assert.True(t, h.inSettleWindow(start.Add(2*time.Minute)))
+		assert.False(t, h.knowsAlertHistoryOpen(42))
+
+		// Alert stayed off across checks through and past the settle window.
+		h.check(start.Add(2 * time.Minute))
+		assert.True(t, h.inSettleWindow(start.Add(2*time.Minute)))
+		assert.False(t, h.knowsAlertHistoryOpen(42))
+
+		h.check(start.Add(10 * time.Minute))
+		assert.False(t, h.inSettleWindow(start.Add(10*time.Minute)))
+		assert.False(t, h.knowsAlertHistoryOpen(42))
+	})
+
+	t.Run("alert still on across restart is tracked once raised again", func(t *testing.T) {
+		source := &restartTestSource{}
+		store := &restartTestWebhookStore{
+			raisedID: 42,
+			openRows: []OpenAlertRecord{{
+				ID:        42,
+				Kind:      AlertQuiet,
+				VehicleID: "bus-42",
+				TripID:    42,
+				RouteID:   "R1",
+				RaisedAt:  start.Add(-15 * time.Minute),
+				HasOutbox: false,
+			}},
+		}
+		h := newAlertWebhookWithStoreAt(
+			AlertWebhookConfig{url: "https://hooks.example.org/hook", Host: "hooks.example.org"},
+			source,
+			settings,
+			nil,
+			timing,
+			store,
+			start,
+		)
+		defer h.Stop()
+
+		assert.True(t, h.inSettleWindow(start.Add(time.Minute)))
+		assert.False(t, h.knowsAlertHistoryOpen(42))
+
+		// Once the quiet alert is observed again, RaiseAlert reuses history ID 42
+		// and openIDs records it so single retries are safe again.
+		source.set(quietAlert)
+		h.check(start.Add(time.Minute))
+		assert.True(t, h.knowsAlertHistoryOpen(42))
+
+		// Clearing removes it from openIDs.
+		source.set()
+		h.check(start.Add(10 * time.Minute))
+		assert.False(t, h.knowsAlertHistoryOpen(42))
+	})
+}
+
+func TestAlertWebhookRetryGuards_ConcurrentCheckAndReads(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0).UTC()
+	source := &restartTestSource{}
+	store := &restartTestWebhookStore{raisedID: 77}
+	timing := AlertWebhookTiming{
+		Interval:  time.Hour,
+		Timeout:   time.Second,
+		Backoff:   []time.Duration{time.Millisecond},
+		QueueSize: 64,
+	}
+	h := newAlertWebhookWithStoreAt(
+		AlertWebhookConfig{url: "https://hooks.example.org/hook", Host: "hooks.example.org"},
+		source,
+		AlertSettings{QuietAfter: time.Minute},
+		nil,
+		timing,
+		store,
+		start,
+	)
+	defer h.Stop()
+
+	entry := AlertEntry{
+		Kind:  AlertQuiet,
+		Since: start,
+		Trip:  model.TripSummary{ID: 77, VehicleID: "bus-77", RouteID: "R1"},
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 60; i++ {
+			if i%2 == 0 {
+				source.set(entry)
+			} else {
+				source.set()
+			}
+			h.check(start.Add(time.Duration(i) * time.Second))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 120; i++ {
+			_ = h.knowsAlertHistoryOpen(77)
+			_ = h.inSettleWindow(start.Add(time.Duration(i) * time.Second))
+			_ = h.status()
+		}
+	}()
+	wg.Wait()
 }

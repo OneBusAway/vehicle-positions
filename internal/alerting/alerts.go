@@ -250,6 +250,24 @@ func (w *AlertWatcher) WakeWebhook() {
 	}
 }
 
+// WebhookInSettleWindow reports whether the webhook is still in its post-start
+// settle window and may not yet know which open alerts are still active.
+func (w *AlertWatcher) WebhookInSettleWindow(now time.Time) bool {
+	if w == nil || w.webhook == nil {
+		return false
+	}
+	return w.webhook.inSettleWindow(now)
+}
+
+// KnowsAlertHistoryOpen reports whether the webhook currently tracks alertHistoryID
+// as an open alert.
+func (w *AlertWatcher) KnowsAlertHistoryOpen(id int64) bool {
+	if w == nil || w.webhook == nil {
+		return false
+	}
+	return w.webhook.knowsAlertHistoryOpen(id)
+}
+
 // NewAlertWatcher makes a watcher that reads the active trips from trips.
 func NewAlertWatcher(trips model.TripLister, settings AlertSettings) *AlertWatcher {
 	return &AlertWatcher{
