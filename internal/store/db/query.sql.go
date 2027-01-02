@@ -3313,8 +3313,9 @@ type ListTrailsRow struct {
 
 // The trails of the trips with these ids, in id order, each in the order
 // driven and capped at 10000 points of its own. This bounded batch query is
-// used by Analytics and ClaimTripsToLearn; the trip-detail page uses the
-// paginated ListTripLocationPage query below. ClaimTripsToLearn repeats the
+// used by Analytics and ClaimTripsToLearn, and by the trip-detail page for a
+// trip with more than one page of reports; the page's replay uses the paginated
+// ListTripLocationPage query below. ClaimTripsToLearn repeats the
 // window below to tell whether a trail reaches its trip's end. Keep eligibility
 // in sync with ClaimTripsToLearn, ListTripLocationPage,
 // ListTripLocationTimestampCounts and ListTripLocationExport.

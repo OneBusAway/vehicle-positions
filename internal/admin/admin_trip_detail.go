@@ -53,8 +53,9 @@ type tripDetail struct {
 	Active   bool
 	Duration string
 	Reports  int
-	// TrailTruncated is true when the trip has more than one page of location
-	// reports and the server-rendered summaries reflect only the first page.
+	// TrailTruncated is true when the trip has more location reports than
+	// Trails reads of one trip, and the server-rendered summaries reflect only
+	// the ones it read.
 	TrailTruncated bool
 	FirstReport    string
 	LastReport     string
@@ -180,6 +181,11 @@ type tripMapStop struct {
 // tripDetailPage renders one driver trip: who drove it and when, its trail
 // over the trip's shape, when it passed each stop against the timetable, the
 // gaps in its reports, recorded alerts on completed trips and download links.
+//
+// A trip with more than one page of reports is worked out from the trail the
+// Trips list and Analytics read, so that the stops it passed after the first
+// page count too. Its reports are counted before that trail is read, so that
+// one that comes in between is not taken for one the trail left out.
 func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -203,17 +209,33 @@ func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ix := ui.reports.Index()
-	now := time.Now()
-	detail := newTripDetail(*trip, page.Points, ix, ui.reports.Settings(), ui.cfg.StalenessThreshold, now)
-	detail.TrailTruncated = page.HasMore
+	points := page.Points
+	var counts []store.TripTimestampCount
 	if page.HasMore {
-		counts, err := ui.tripTrails.ListTripLocationTimestampCounts(r.Context(), id)
+		counts, err = ui.tripTrails.ListTripLocationTimestampCounts(r.Context(), id)
 		if err != nil {
 			slog.Error("trip page: list trip location timestamp counts", "trip_id", id, "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
+		trails, err := ui.reports.Trails(r.Context(), []int64{id})
+		if err != nil {
+			slog.Error("trip page: read the trail", "trip_id", id, "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		points = trails[id]
+	}
+
+	ix := ui.reports.Index()
+	now := time.Now()
+	detail := newTripDetail(*trip, points, ix, ui.reports.Settings(), ui.cfg.StalenessThreshold, now)
+	if page.HasMore {
+		total := 0
+		for _, c := range counts {
+			total += c.Count
+		}
+		detail.TrailTruncated = total > len(points)
 		loc := time.UTC
 		if ix != nil {
 			loc = ix.Timezone()

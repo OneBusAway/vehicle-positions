@@ -705,12 +705,9 @@ func (p *pagedOnlyTrailStore) ListTripLocations(_ context.Context, _ int64) ([]m
 	return nil, errors.New("ListTripLocations should not be called by tripDetailPage")
 }
 
-func TestTripDetailPage_PaginatesLongTrail(t *testing.T) {
-	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
-	trip, _ := fixtureTrip(t, ix, 1)
-
-	total := api.MaxHistoryLimit + 5
-	points := make([]model.LocationPoint, total)
+// longTrail is a trail with more reports than one page holds, a second apart.
+func longTrail() []model.LocationPoint {
+	points := make([]model.LocationPoint, api.MaxHistoryLimit+5)
 	base := reportingtest.ReportDayStart.Add(8 * time.Hour)
 	for i := range points {
 		ts := base.Add(time.Duration(i) * time.Second)
@@ -722,6 +719,14 @@ func TestTripDetailPage_PaginatesLongTrail(t *testing.T) {
 			ReceivedAt: ts,
 		}
 	}
+	return points
+}
+
+func TestTripDetailPage_LongTrailHasNoNotice(t *testing.T) {
+	r, reports, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	trip, _ := fixtureTrip(t, ix, 1)
+	points := longTrail()
+	reports.Trails[trip.ID] = points
 
 	fake := &pagedOnlyTrailStore{
 		FakeTripTrailStore: &apitest.FakeTripTrailStore{Trip: &trip, Points: points},
@@ -729,15 +734,68 @@ func TestTripDetailPage_PaginatesLongTrail(t *testing.T) {
 	mux := newTripDetailMux(t, fake, r)
 
 	body := getAdminPage(t, mux, "/admin/trips/1")
-	assert.False(t, fake.listAllCalled, "server-rendered trip page must load only the first page, not the whole trail")
-	assert.Contains(t, body, fmt.Sprintf("<dt>Reports</dt><dd>%d+", api.MaxHistoryLimit))
-	assert.Contains(t, body, fmt.Sprintf("Server-rendered summaries cover the first %d reports; the map replay loads the full trail.", api.MaxHistoryLimit))
-	assert.NotContains(t, body, "and CSV cover the first")
+	assert.False(t, fake.listAllCalled, "the trail the page reads is capped")
+	assert.Contains(t, body, fmt.Sprintf("<dt>Reports</dt><dd>%d <span", len(points)))
 	assert.Contains(t, body, "Download CSV in 2 parts:")
 	assert.Contains(t, body, fmt.Sprintf("from=%d", points[0].Timestamp))
 	assert.Contains(t, body, fmt.Sprintf("from=%d", points[api.MaxHistoryLimit].Timestamp))
-	assert.Contains(t, body, fmt.Sprintf("Only the first %d reports were loaded for this page; later stops may not be reflected here.", api.MaxHistoryLimit))
-	assert.Contains(t, body, fmt.Sprintf("Showing gaps from the first %d reports only.", api.MaxHistoryLimit))
+	assert.NotContains(t, body, "Server-rendered summaries cover the first")
+	assert.NotContains(t, body, "Only the first")
+	assert.NotContains(t, body, "Showing gaps from the first")
+}
+
+// TestTripDetailPage_TruncatedTrail: a trip with more reports than the trail
+// read for it says that its summaries stop short.
+func TestTripDetailPage_TruncatedTrail(t *testing.T) {
+	r, reports, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	trip, _ := fixtureTrip(t, ix, 1)
+	points := longTrail()
+	read := len(points) - 2
+	reports.Trails[trip.ID] = points[:read]
+	mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, r)
+
+	body := getAdminPage(t, mux, "/admin/trips/1")
+	assert.Contains(t, body, fmt.Sprintf("<dt>Reports</dt><dd>%d+", read))
+	assert.Contains(t, body, fmt.Sprintf("Server-rendered summaries cover the first %d reports; the map replay loads the full trail.", read))
+	assert.Contains(t, body, "Download CSV in 2 parts:")
+	assert.Contains(t, body, fmt.Sprintf("Only the first %d reports were loaded for this page; later stops may not be reflected here.", read))
+	assert.Contains(t, body, fmt.Sprintf("Showing gaps from the first %d reports only.", read))
+}
+
+// TestTripDetailPage_LongTripAgreesWithTheTripsList: the stops passed after a
+// trip's first page of reports count, so its page heads with the lateness the
+// Trips list shows. The whole first page here is from before the vehicle left
+// its first stop.
+func TestTripDetailPage_LongTripAgreesWithTheTripsList(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	trip, points := runningFixtureTrip(t, ix, 3, reportingtest.HMS(11, 12, 30))
+	waiting := make([]model.LocationPoint, api.MaxHistoryLimit)
+	for i := range waiting {
+		waiting[i] = points[0]
+	}
+	points = append(waiting, points...)
+
+	ui := newTestAdminUI(t)
+	ui.trips = &apitest.FakeTripLister{Trips: []model.TripSummary{trip}}
+	ui.tripTrails = &apitest.FakeTripTrailStore{Trip: &trip, Points: points}
+	ui.reports = reporting.NewServiceReporter(&reportertest.Store{Trails: map[int64][]model.LocationPoint{trip.ID: points}},
+		func() *rider.Index { return ix }, reportertest.Settings)
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	assert.Contains(t, tripListStatus(t, getAdminPage(t, mux, "/admin/trips"), trip.ID), "7:06 late")
+	assert.Contains(t, getAdminPage(t, mux, "/admin/trips/3"), `<span class="pill pill-late">7:06 late at the last stop</span>`)
+}
+
+func TestTripDetailPage_LongTrailReadFails(t *testing.T) {
+	r, reports, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	trip, _ := fixtureTrip(t, ix, 1)
+	reports.SetTrailErr(errors.New("connection refused"))
+	mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: longTrail()}, r)
+
+	w := requestAdminPage(t, mux, "/admin/trips/1")
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.NotContains(t, w.Body.String(), "connection refused")
 }
 
 func TestTripCSVPartsFromCounts_SameSecondAndOverflow(t *testing.T) {

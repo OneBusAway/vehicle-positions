@@ -314,6 +314,46 @@ func TestTripPageRetriesIncompleteInitialHistory(t *testing.T) {
 	})()`)
 }
 
+// TestTripPage_AGapWaitsForItsReports: the page lists every gap of a long trip
+// before the replay has all of its reports. Showing one the replay had not got
+// to went to the last report it had, so its button waits for them. The trail
+// here has a gap in its first page of reports and one after it.
+func TestTripPage_AGapWaitsForItsReports(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	end := time.Now()
+	trail := &growingTrail{trip: model.TripSummary{ID: 1, VehicleID: "v-1", VehicleLabel: "KCA 001", DriverName: "Asha", RouteID: "46",
+		StartTime: end.Add(-15 * time.Hour), EndTime: &end, Status: "completed"}, failNextContinuationRequest: true}
+	trail.report(1005)
+	for _, last := range []int{100, 1001} {
+		for i := range last + 1 {
+			trail.points[i].Timestamp -= 3600
+		}
+	}
+	reports, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	store.Trails[1] = trail.points
+	ui := newTestAdminUI(t)
+	ui.reports = reports
+	ui.tripTrails = trail
+	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
+	RegisterAdminUI(mux, ui)
+	mux.Handle("GET /api/v1/admin/trips/{id}/locations", api.HandleTripLocations(trail))
+	site := httptest.NewServer(mux)
+	defer site.Close()
+
+	b.Open(site, "/admin/trips/1", admintest.MapProbe)
+	b.Until("the first page is rendered", `document.getElementById("trip-slider").max === "999"`)
+	var waiting []bool
+	b.Eval(`[100, 1001].map(i => document.querySelector("#trip-gaps button[data-gap='" + i + "']").disabled)`, &waiting)
+	assert.Equal(t, []bool{false, true}, waiting, "only the gap in the reports loaded so far can be shown")
+	b.Until("the gap can be shown once its reports are loaded", `(() => {
+		document.dispatchEvent(new Event("visibilitychange"));
+		return document.querySelector("#trip-gaps button[data-gap='1001']").disabled === false;
+	})()`)
+	b.Eval(`document.querySelector("#trip-gaps button[data-gap='1001']").click()`, nil)
+	b.Until("the replay goes to the report before the gap", `document.getElementById("trip-slider").value === "1001"`)
+}
+
 func TestTripPageReconcilesHistoryWhenTripEnds(t *testing.T) {
 	b := admintest.OpenBrowser(t)
 	now := time.Now()

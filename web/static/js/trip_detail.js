@@ -128,6 +128,7 @@
   }
 
   // Draw stop ticks, report gaps and speed on the time-based replay line.
+  // A stop or gap past the reports loaded so far cannot be gone to yet.
   function drawTimeline() {
     ticks.textContent = "";
     document.querySelectorAll("#trip-stops tr[data-passed]").forEach(row => {
@@ -139,6 +140,9 @@
       tick.style.left = along(at) + "%";
       tick.title = row.dataset.stop;
       ticks.appendChild(tick);
+    });
+    document.querySelectorAll("#trip-gaps button[data-gap]").forEach(button => {
+      button.disabled = Number(button.dataset.gap) >= points.length - 1;
     });
     // Avoid spreading a large trail into Math.max (stack overflow).
     const fastest = points.reduce((most, p) => Math.max(most, p.speed || 0), 10);
