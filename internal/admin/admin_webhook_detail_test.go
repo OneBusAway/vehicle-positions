@@ -218,6 +218,38 @@ func TestWebhookDetailPage_EmptyAndPrunedHistory(t *testing.T) {
 	assert.Contains(t, body2, "may have been pruned")
 }
 
+func TestWebhookDetailPage_NextAttemptOnlyWhenAhead(t *testing.T) {
+	ui := newTestAdminUI(t)
+	st := ui.alertWebhooks.(*admintest.NoopStore)
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	for _, tc := range []struct {
+		name  string
+		in    time.Duration
+		shown bool
+	}{
+		{"ahead", time.Hour, true},
+		{"passed", -time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := st.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+				EventID:       "evt-next-" + tc.name,
+				EventType:     "raised",
+				Payload:       []byte(`{"event":"raised","kind":"quiet","trip_id":31,"vehicle_id":"bus-31"}`),
+				Status:        "pending",
+				Attempts:      1,
+				CreatedAt:     alertingtest.AlertT0,
+				NextAttemptAt: time.Now().Add(tc.in),
+			})
+			require.NoError(t, err)
+
+			body := getAdminPage(t, mux, fmt.Sprintf("/admin/alerts/webhooks/%d", id))
+			assert.Equal(t, tc.shown, strings.Contains(body, "Next scheduled attempt"))
+		})
+	}
+}
+
 func TestWebhookDetailPage_PaginationAndFilterPreservation(t *testing.T) {
 	ui := newTestAdminUI(t)
 	st := ui.alertWebhooks.(*admintest.NoopStore)
