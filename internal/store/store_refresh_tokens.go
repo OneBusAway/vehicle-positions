@@ -276,6 +276,10 @@ func (s *Store) SetUserActiveAndRevokeSessions(ctx context.Context, id int64, ac
 	}
 	defer tx.Rollback(ctx)
 
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lastActiveAdminLockKey); err != nil {
+		return fmt.Errorf("lock active admins: %w", err)
+	}
+
 	qtx := s.queries.WithTx(tx)
 
 	// Locked first for the same reason as SetUserPasswordAndRevokeSessions,
@@ -286,6 +290,15 @@ func (s *Store) SetUserActiveAndRevokeSessions(ctx context.Context, id int64, ac
 			return ErrUserNotFound
 		}
 		return fmt.Errorf("lock user: %w", err)
+	}
+	if !active && old.Role == model.RoleAdmin && old.Active {
+		admins, err := qtx.CountActiveUsersByRole(ctx, model.RoleAdmin)
+		if err != nil {
+			return fmt.Errorf("set user active: %w", err)
+		}
+		if admins <= 1 {
+			return ErrLastActiveAdmin
+		}
 	}
 
 	// The lock holds the row, so the update cannot miss it. The time is read

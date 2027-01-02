@@ -305,6 +305,8 @@ func TestStore_SessionsEndByTheStoresClock(t *testing.T) {
 	assert.True(t, ended().Equal(at), "deactivated at %s, not %s", ended(), at)
 	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, user.ID, true))
 
+	_, err = store.CreateUser(ctx, "Second Admin", "second-admin-"+email, "password123", model.RoleAdmin)
+	require.NoError(t, err)
 	at = at.Add(time.Second)
 	_, err = store.UpdateUser(ctx, user.ID, "Store Clock", email, model.RoleAdmin)
 	require.NoError(t, err)

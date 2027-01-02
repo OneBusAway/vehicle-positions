@@ -268,6 +268,14 @@ func HandleUpdateUser(st store.UserUpdater) http.HandlerFunc {
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": store.ErrViewerWithTrip.Error()})
 				return
 			}
+			if errors.Is(err, store.ErrLastActiveAdmin) {
+				msg := "cannot demote the last active admin"
+				if req.Active != nil && !*req.Active {
+					msg = "cannot deactivate the last active admin"
+				}
+				httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": msg})
+				return
+			}
 			slog.Error("failed to update user", "id", id, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
@@ -296,6 +304,10 @@ func HandleUpdateUser(st store.UserUpdater) http.HandlerFunc {
 			if err := st.SetUserActiveAndRevokeSessions(r.Context(), id, *req.Active); err != nil {
 				if errors.Is(err, store.ErrUserNotFound) {
 					httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+					return
+				}
+				if errors.Is(err, store.ErrLastActiveAdmin) {
+					httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "cannot deactivate the last active admin"})
 					return
 				}
 				slog.Error("failed to set user active", "id", id, "active", *req.Active, "error", err)

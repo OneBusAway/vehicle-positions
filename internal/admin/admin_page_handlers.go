@@ -1480,6 +1480,10 @@ func (ui *AdminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 			ui.renderUserEditError(w, r, http.StatusConflict, id, name, email, role, "role", store.ErrViewerWithTrip.Error())
 			return
 		}
+		if errors.Is(err, store.ErrLastActiveAdmin) {
+			ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "role", "cannot demote the last active admin")
+			return
+		}
 		slog.Error("user update: update user", "user_id", id, "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -1551,6 +1555,10 @@ func (ui *AdminUI) setUserActive(w http.ResponseWriter, r *http.Request, active 
 	if err := ui.userManager.SetUserActiveAndRevokeSessions(r.Context(), id, active); err != nil {
 		if errors.Is(err, store.ErrUserNotFound) {
 			http.NotFound(w, r)
+			return
+		}
+		if errors.Is(err, store.ErrLastActiveAdmin) {
+			http.Error(w, "cannot deactivate the last active admin", http.StatusUnprocessableEntity)
 			return
 		}
 		slog.Error("user set active", "user_id", id, "active", active, "error", err)

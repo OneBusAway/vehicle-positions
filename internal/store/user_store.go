@@ -48,9 +48,15 @@ var ErrUserNotFound = errors.New("user not found")
 var ErrDuplicateEmail = errors.New("email already exists")
 var ErrUserHasTrips = errors.New("user has trips")
 
-// ErrLastActiveAdmin is returned for a delete that would leave no active
-// admin, and so nobody who can sign in to the admin site.
+// ErrLastActiveAdmin is returned for a demotion, deactivation, or delete that
+// would leave no active admin, and so nobody who can sign in to the admin
+// site.
 var ErrLastActiveAdmin = errors.New("last active admin")
+
+// lastActiveAdminLockKey is a fixed transaction-scoped advisory lock key
+// ("ADMINLCK") used to serialize admin demotions, deactivations, and deletes
+// so concurrent transactions cannot both pass the active-admin count check.
+const lastActiveAdminLockKey int64 = 0x41444d494e4c434b
 
 type UserLister interface {
 	ListUsers(ctx context.Context) ([]UserResponse, error)
@@ -285,14 +291,20 @@ func createUser(ctx context.Context, q *db.Queries, params db.CreateUserParams) 
 // does not revive them. A change to viewer also unassigns the account's
 // vehicles, and is refused with ErrViewerWithTrip while it has a trip running.
 func (s *Store) UpdateUser(ctx context.Context, id int64, name, email, role string) (*UserResponse, error) {
-	var row db.UpdateUserRow
-	err := s.inTx(ctx, func(q *db.Queries) error {
-		var err error
-		row, err = updateUser(ctx, q, s.now, id, name, email, role)
-		return err
-	})
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lastActiveAdminLockKey); err != nil {
+		return nil, fmt.Errorf("lock active admins: %w", err)
+	}
+	row, err := updateUser(ctx, s.queries.WithTx(tx), s.now, id, name, email, role)
 	if err != nil {
 		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit update user: %w", err)
 	}
 
 	return &UserResponse{
@@ -319,6 +331,15 @@ func updateUser(ctx context.Context, q *db.Queries, now func() time.Time, id int
 	}
 	if err != nil {
 		return db.UpdateUserRow{}, fmt.Errorf("update user: %w", err)
+	}
+	if old.Role == model.RoleAdmin && old.Active && role != model.RoleAdmin {
+		admins, err := q.CountActiveUsersByRole(ctx, model.RoleAdmin)
+		if err != nil {
+			return db.UpdateUserRow{}, fmt.Errorf("update user: %w", err)
+		}
+		if admins <= 1 {
+			return db.UpdateUserRow{}, ErrLastActiveAdmin
+		}
 	}
 	row, err := q.UpdateUser(ctx, db.UpdateUserParams{
 		Name:    name,
@@ -356,37 +377,48 @@ func updateUser(ctx context.Context, q *db.Queries, now func() time.Time, id int
 // ErrLastActiveAdmin when the user is the only active admin, and
 // ErrUserNotFound when no matching row exists.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
-	return s.inTx(ctx, func(q *db.Queries) error {
-		old, err := q.GetUserForUpdate(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrUserNotFound
-		}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lastActiveAdminLockKey); err != nil {
+		return fmt.Errorf("lock active admins: %w", err)
+	}
+	q := s.queries.WithTx(tx)
+	old, err := q.GetUserForUpdate(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUserNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("delete user: %w", err)
+	}
+	// The update refuses to deactivate or demote the last active admin,
+	// and a delete would do the same harm with no account left to put
+	// right. The advisory lock serializes this count with other admin
+	// changes across rows.
+	if old.Role == model.RoleAdmin && old.Active {
+		admins, err := q.CountActiveUsersByRole(ctx, model.RoleAdmin)
 		if err != nil {
 			return fmt.Errorf("delete user: %w", err)
 		}
-		// The update refuses to deactivate or demote the last active admin,
-		// and a delete would do the same harm with no account left to put
-		// right. The row is locked, so the account counted is the one deleted.
-		if old.Role == model.RoleAdmin && old.Active {
-			admins, err := q.CountActiveUsersByRole(ctx, model.RoleAdmin)
-			if err != nil {
-				return fmt.Errorf("delete user: %w", err)
-			}
-			if admins <= 1 {
-				return ErrLastActiveAdmin
-			}
+		if admins <= 1 {
+			return ErrLastActiveAdmin
 		}
-		if _, err := q.DeleteUser(ctx, id); err != nil {
-			if isFKViolation(err) {
-				return ErrUserHasTrips
-			}
-			return fmt.Errorf("delete user: %w", err)
+	}
+	if _, err := q.DeleteUser(ctx, id); err != nil {
+		if isFKViolation(err) {
+			return ErrUserHasTrips
 		}
-		return recordAudit(ctx, q, audit.AuditChange{
-			ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(id, 10), Action: audit.AuditDelete,
-			Before: audit.UserAudit(old),
-		})
-	})
+		return fmt.Errorf("delete user: %w", err)
+	}
+	if err := recordAudit(ctx, q, audit.AuditChange{
+		ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(id, 10), Action: audit.AuditDelete,
+		Before: audit.UserAudit(old),
+	}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // CountUsersByRole returns the total number of users with the given role.

@@ -152,6 +152,10 @@ func TestStore_ChangeToViewer_DropsVehicles(t *testing.T) {
 	for _, from := range []string{model.RoleDriver, model.RoleAdmin} {
 		t.Run("from "+from, func(t *testing.T) {
 			fx := storetest.NewAuditFixture(t, store)
+			if from == model.RoleAdmin {
+				_, err := store.CreateUser(ctx, "Other Admin", "other-admin@example.org", "password123", model.RoleAdmin)
+				require.NoError(t, err)
+			}
 			_, err := store.Pool().Exec(context.Background(), `UPDATE users SET role = $2 WHERE id = $1`, fx.UserID, from)
 			require.NoError(t, err)
 			_, err = store.Pool().Exec(context.Background(), `INSERT INTO user_vehicles (user_id, vehicle_id) VALUES ($1, 'aud-v2')`, fx.UserID)
