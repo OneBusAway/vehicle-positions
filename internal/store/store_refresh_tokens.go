@@ -276,6 +276,10 @@ func (s *Store) SetUserActiveAndRevokeSessions(ctx context.Context, id int64, ac
 	}
 	defer tx.Rollback(ctx)
 
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lastActiveAdminLockKey); err != nil {
+		return fmt.Errorf("lock active admins: %w", err)
+	}
+
 	qtx := s.queries.WithTx(tx)
 
 	// Locked first for the same reason as SetUserPasswordAndRevokeSessions,
