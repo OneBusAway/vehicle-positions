@@ -244,7 +244,7 @@ func TestWebhookDetailPage_NextAttemptOnlyWhenAhead(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			body := requestAdminPage(t, mux, fmt.Sprintf("/admin/alerts/webhooks/%d", id)).Body.String()
+			body := getAdminPage(t, mux, fmt.Sprintf("/admin/alerts/webhooks/%d", id))
 			assert.Equal(t, tc.shown, strings.Contains(body, "Next scheduled attempt"))
 		})
 	}
