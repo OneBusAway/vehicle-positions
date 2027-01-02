@@ -3,6 +3,7 @@ package admin
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -115,6 +116,7 @@ type alertWebhookRetryGuard interface {
 	WakeWebhook()
 	WebhookInSettleWindow(time.Time) bool
 	KnowsAlertHistoryOpen(int64) bool
+	WebhookAllowsKind(string) bool
 }
 
 // AdminUI owns the parsed templates and dependencies for all admin pages.
@@ -2020,9 +2022,18 @@ func (ui *AdminUI) retryAlertWebhook(w http.ResponseWriter, r *http.Request) {
 			// A failed raised post for an alert that is still open but not
 			// tracked by the running webhook (common just after restart) may be
 			// ended-while-down or still-on; retrying can strand or duplicate it.
-			// Leave it alone until the server knows the alert is still on (#1659).
+			// Leave it alone until the server knows the alert is still on (#1659),
+			// or explain when its kind is no longer in ALERT_WEBHOOK_KINDS (#1692).
 			if entry.EventType == "raised" && entry.AlertHistoryID != nil && !entry.AlertOver && !guard.KnowsAlertHistoryOpen(*entry.AlertHistoryID) {
-				setFlash(w, "webhook_retry_wait")
+				var p struct {
+					Kind string `json:"kind"`
+				}
+				_ = json.Unmarshal(entry.Payload, &p)
+				flashCode := "webhook_retry_wait"
+				if p.Kind != "" && !guard.WebhookAllowsKind(p.Kind) {
+					flashCode = "webhook_kind_off"
+				}
+				setFlash(w, flashCode)
 				http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
 				return
 			}

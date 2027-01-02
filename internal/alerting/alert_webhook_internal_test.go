@@ -1390,6 +1390,7 @@ type restartTestWebhookStore struct {
 	mu          sync.Mutex
 	openRows    []OpenAlertRecord
 	raisedID    int64
+	raiseErr    error
 	enqueuedIDs []int64
 	clearedIDs  []int64
 }
@@ -1409,6 +1410,9 @@ func (*restartTestWebhookStore) ListUnsentClearedAlertHistory(context.Context) (
 func (s *restartTestWebhookStore) RaiseAlert(_ context.Context, _ AlertEntry) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.raiseErr != nil {
+		return 0, s.raiseErr
+	}
 	return s.raisedID, nil
 }
 
@@ -1588,4 +1592,75 @@ func TestAlertWebhookRetryGuards_ConcurrentCheckAndReads(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestAlertWebhook_RecoverMissingOpenIDAndAllowsKind(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0).UTC()
+	source := &restartTestSource{}
+	store := &restartTestWebhookStore{
+		raisedID: 42,
+		raiseErr: errors.New("temporary db error"),
+	}
+	timing := AlertWebhookTiming{
+		Interval:  time.Hour,
+		Timeout:   time.Second,
+		Backoff:   []time.Duration{time.Millisecond},
+		QueueSize: 16,
+	}
+	h := newAlertWebhookWithStoreAt(
+		AlertWebhookConfig{
+			url:   "https://hooks.example.org/hook",
+			Host:  "hooks.example.org",
+			kinds: map[string]struct{}{AlertQuiet: {}},
+		},
+		source,
+		AlertSettings{QuietAfter: time.Minute},
+		nil,
+		timing,
+		store,
+		start,
+	)
+	defer h.Stop()
+
+	entry := AlertEntry{
+		Kind:  AlertQuiet,
+		Since: start,
+		Trip:  model.TripSummary{ID: 88, VehicleID: "bus-88", RouteID: "R1"},
+	}
+
+	// First check fails RaiseAlert: alert is tracked in open, post is queued,
+	// but openIDs has no history ID yet.
+	source.set(entry)
+	h.check(start.Add(2 * time.Minute))
+	assert.False(t, h.knowsAlertHistoryOpen(42))
+	store.mu.Lock()
+	assert.Len(t, store.enqueuedIDs, 1)
+	store.raiseErr = nil
+	store.mu.Unlock()
+
+	// Next check retries RaiseAlert without re-enqueueing the raised post.
+	h.check(start.Add(3 * time.Minute))
+	assert.True(t, h.knowsAlertHistoryOpen(42))
+	store.mu.Lock()
+	assert.Len(t, store.enqueuedIDs, 1)
+	store.mu.Unlock()
+
+	// Clearing sends the history ID recovered on retry.
+	source.set()
+	h.check(start.Add(4 * time.Minute))
+	assert.False(t, h.knowsAlertHistoryOpen(42))
+	store.mu.Lock()
+	assert.Equal(t, []int64{42}, store.clearedIDs)
+	store.mu.Unlock()
+
+	// WebhookAllowsKind handles nil watcher, unrestricted config, and filtered kinds.
+	var nilWatcher *AlertWatcher
+	assert.False(t, nilWatcher.WebhookAllowsKind(AlertQuiet))
+
+	w := &AlertWatcher{webhook: h}
+	assert.True(t, w.WebhookAllowsKind(AlertQuiet))
+	assert.False(t, w.WebhookAllowsKind(AlertBunched))
+
+	unfiltered := &AlertWatcher{webhook: &alertWebhook{cfg: AlertWebhookConfig{kinds: nil}}}
+	assert.True(t, unfiltered.WebhookAllowsKind(AlertBunched))
 }

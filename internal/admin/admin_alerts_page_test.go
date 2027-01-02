@@ -1172,10 +1172,11 @@ func TestAlertsPage_ClearedFormCarriesWebhookFilters(t *testing.T) {
 }
 
 type stubAlertWebhookRetryGuard struct {
-	status    *alerting.AlertWebhookStatus
-	inSettle  bool
-	openIDs   map[int64]bool
-	wakeCount int
+	status          *alerting.AlertWebhookStatus
+	inSettle        bool
+	openIDs         map[int64]bool
+	disallowedKinds map[string]bool
+	wakeCount       int
 }
 
 func (s *stubAlertWebhookRetryGuard) WebhookStatus() *alerting.AlertWebhookStatus {
@@ -1192,6 +1193,10 @@ func (s *stubAlertWebhookRetryGuard) WebhookInSettleWindow(time.Time) bool {
 
 func (s *stubAlertWebhookRetryGuard) KnowsAlertHistoryOpen(id int64) bool {
 	return s.openIDs[id]
+}
+
+func (s *stubAlertWebhookRetryGuard) WebhookAllowsKind(kind string) bool {
+	return !s.disallowedKinds[kind]
 }
 
 func TestAlertWebhook_RetryWaitAndMissingOutbox(t *testing.T) {
@@ -1320,5 +1325,47 @@ func TestAlertWebhook_RetryWaitAndMissingOutbox(t *testing.T) {
 		failed, err = store.CountFailedAlertWebhooks(context.Background())
 		require.NoError(t, err)
 		assert.Equal(t, 0, failed)
+	})
+
+	t.Run("single retry explains when raised alert kind is turned off", func(t *testing.T) {
+		histID := int64(42)
+		guard := &stubAlertWebhookRetryGuard{
+			status:          &alerting.AlertWebhookStatus{Host: "hooks.example.org"},
+			openIDs:         map[int64]bool{},
+			disallowedKinds: map[string]bool{alerting.AlertQuiet: true},
+		}
+		store, mux := newStubUI(t, guard)
+		id, err := store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+			Status:         "failed",
+			EventType:      "raised",
+			AlertHistoryID: &histID,
+			Payload:        []byte(`{"event":"raised","kind":"quiet"}`),
+			LastError:      "500 Internal Server Error",
+		})
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/"+strconv.FormatInt(id, 10)+"/retry", nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusSeeOther, w.Code)
+		assert.Contains(t, w.Header().Get("Set-Cookie"), "vp_flash=webhook_kind_off")
+		assert.Zero(t, guard.wakeCount)
+
+		failed, err := store.CountFailedAlertWebhooks(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, 1, failed)
+
+		// Follow redirect to confirm the explanation toast renders.
+		follow := httptest.NewRequest(http.MethodGet, "/admin/alerts", nil)
+		follow.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		for _, c := range w.Result().Cookies() {
+			follow.AddCookie(c)
+		}
+		fw := httptest.NewRecorder()
+		mux.ServeHTTP(fw, follow)
+		assert.Equal(t, http.StatusOK, fw.Code)
+		assert.Contains(t, fw.Body.String(), "That alert kind is turned off in ALERT_WEBHOOK_KINDS, so its failed post was left as it is.")
 	})
 }

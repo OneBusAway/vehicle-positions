@@ -52,6 +52,7 @@ var flashMessages = map[string]flash{
 	"webhook_retried":      {Text: "Alert webhook re-queued for delivery."},
 	"webhooks_retried":     {Text: "All failed alert webhooks re-queued for delivery."},
 	"webhook_retry_wait":   {Text: "The server is still finding out which alerts are on. Try again in a minute.", Warn: true},
+	"webhook_kind_off":     {Text: "That alert kind is turned off in ALERT_WEBHOOK_KINDS, so its failed post was left as it is.", Warn: true},
 	"webhook_off":          {Text: "ALERT_WEBHOOK_URL is not set, so nothing would be sent. The failed posts were left as they are.", Warn: true},
 	"webhook_already_gone": {Text: "That webhook delivery is no longer failed, was superseded by a newer post, was already pruned, or is for an alert that is already over.", Warn: true},
 }
