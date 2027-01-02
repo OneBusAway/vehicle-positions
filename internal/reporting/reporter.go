@@ -202,7 +202,7 @@ func (r *ServiceReporter) SetRetention(retention time.Duration) { r.retention = 
 
 // Trails is the trail of each of tripIDs, by trip id, read from the store
 // the reports read their trails from. The Trips list judges its running
-// trips on them.
+// trips on them, and the trip page a trip longer than one page of reports.
 func (r *ServiceReporter) Trails(ctx context.Context, tripIDs []int64) (map[int64][]model.LocationPoint, error) {
 	return r.store.ListTrails(ctx, tripIDs)
 }
