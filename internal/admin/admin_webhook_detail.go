@@ -222,7 +222,7 @@ func newWebhookDetailView(entry alerting.WebhookOutboxEntry, page alerting.Webho
 	}
 	if status == "delivered" && entry.DeliveredAt != nil && !entry.DeliveredAt.IsZero() {
 		v.DeliveredAt = at(*entry.DeliveredAt)
-	} else if status == "pending" && !entry.NextAttemptAt.IsZero() {
+	} else if status == "pending" && entry.NextAttemptAt.After(now) {
 		v.NextAttemptAt = at(entry.NextAttemptAt)
 	}
 	if attemptPage > 1 {

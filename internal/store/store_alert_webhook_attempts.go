@@ -329,10 +329,11 @@ func (s *Store) ListAlertWebhookAttempts(ctx context.Context, outboxID int64, li
 }
 
 // PruneAlertWebhookAttempts deletes attempt rows with started_at strictly
-// before cutoff and stamps attempts_pruned_at on affected surviving outbox rows
-// atomically in a single transaction. Existing markers are never cleared or
-// moved backward, and old incomplete (in_progress) attempts are deleted without
-// inventing a completion outcome. Returns the number of attempt rows deleted.
+// before cutoff and stamps cutoff as attempts_pruned_at on affected surviving
+// outbox rows atomically in a single transaction. Existing markers are never
+// cleared or moved backward, and old incomplete (in_progress) attempts are
+// deleted without inventing a completion outcome. Returns the number of attempt
+// rows deleted.
 func (s *Store) PruneAlertWebhookAttempts(ctx context.Context, cutoff time.Time) (int64, error) {
 	var deleted int64
 	err := s.inTx(ctx, func(q *db.Queries) error {
@@ -357,7 +358,7 @@ func (s *Store) PruneAlertWebhookAttempts(ctx context.Context, cutoff time.Time)
 			uniqueIDs = append(uniqueIDs, id)
 		}
 		if err := q.MarkAlertWebhookOutboxAttemptsPruned(ctx, db.MarkAlertWebhookOutboxAttemptsPrunedParams{
-			PrunedAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+			PrunedAt: pgtype.Timestamptz{Time: cutoff, Valid: true},
 			Ids:      uniqueIDs,
 		}); err != nil {
 			return fmt.Errorf("mark alert webhook outbox attempts pruned: %w", err)

@@ -663,6 +663,7 @@ func TestStore_PruneAlertWebhookAttempts(t *testing.T) {
 	affPage, err := store.ListAlertWebhookAttempts(ctx, affectedOutbox, 10, 0)
 	require.NoError(t, err)
 	require.NotNil(t, affPage.AttemptsPrunedAt)
+	assert.True(t, affPage.AttemptsPrunedAt.Equal(cutoff), "the marker is how far back attempts were deleted, not when")
 	require.Len(t, affPage.Attempts, 1)
 	assert.Equal(t, exactBoundary, affPage.Attempts[0].AttemptKey)
 
